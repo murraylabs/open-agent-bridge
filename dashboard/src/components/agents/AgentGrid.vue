@@ -3,13 +3,14 @@
     <div class="panel-header">
       <div class="panel-heading">
         <span class="panel-label">Agents</span>
-        <span class="panel-sublabel">registry snapshot — projects and connected agents</span>
+        <span class="panel-sublabel">ACP subagents and connected clients</span>
       </div>
-      <span class="panel-count">{{ clientList.length + skillAgentList.length }}</span>
+      <span class="panel-count">{{ acp.sessions.length + clientList.length + skillAgentList.length }}</span>
     </div>
 
+    <AcpSessionList />
     <div class="section-frame panel-divider">
-      <div v-if="clientList.length === 0 && skillAgentList.length === 0" class="empty-state">
+      <div v-if="acp.sessions.length === 0 && clientList.length === 0 && skillAgentList.length === 0" class="empty-state">
         <div class="empty-state__icon">
           <span>⬡</span>
         </div>
@@ -57,6 +58,8 @@
 </template>
 
 <script setup lang="ts">
+import { useAcpStore } from "@/stores/acp";
+import AcpSessionList from "@/components/acp/AcpSessionList.vue";
 import { computed, TransitionGroup } from "vue";
 import { useRegistryStore } from "@/stores/registry";
 import AgentCard from "./AgentCard.vue";
@@ -64,6 +67,7 @@ import ProjectClientGroup from "./ProjectClientGroup.vue";
 import type { RegistryAgent } from "@/types";
 
 const store = useRegistryStore();
+const acp = useAcpStore();
 const agentList = computed(() => store.agentList);
 // Filter out only the dashboard itself. Bridge sessions are deliverable clients
 // and should remain visible in the registry view.

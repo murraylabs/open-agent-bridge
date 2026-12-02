@@ -3,6 +3,9 @@ import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { AcpManager } from "../acp/manager.js";
+import { AcpStore } from "../acp/store.js";
+import { acpRouter } from "../acp/routes.js";
 import { WebSocketServer, WebSocket } from "ws";
 import { ConnectionsService } from "../connections/service.js";
 import { connectionsRouter } from "../connections/routes.js";
@@ -43,6 +46,16 @@ const dashboardDir =
     .find((p) => existsSync(p)) ?? fileURLToPath(new URL("../dashboard", import.meta.url));
 
 export class RegistryServer {
+  private acpManager?: AcpManager;
+  private getAcp(): AcpManager {
+    this.acpManager ??= new AcpManager(new AcpStore(process.env.OAB_ACP_DB_PATH), (session, kind, text, run) => {
+      this.eventBus.broadcast({ type: "task.update", timestamp: new Date().toISOString(), data: {
+        agentId: session.id, agentName: `${session.provider} · ACP`, taskId: run?.id ?? session.id,
+        state: session.state, skillId: "acp", payload: { kind, text, sessionId: session.id, cwd: session.cwd },
+      } });
+    });
+    return this.acpManager;
+  }
   private eventBus = new RegistryEventBus();
   private store = new AgentStore(this.eventBus);
   private channelStore = new ChannelStore();
@@ -61,6 +74,7 @@ export class RegistryServer {
 
   private setupRoutes(): void {
     this.app.use(express.json());
+    this.app.use("/acp", acpRouter(() => this.getAcp()));
     this.app.use("/connections", connectionsRouter(new ConnectionsService({
       registryUrl: `http://localhost:${this.port}`,
       liveClients: () => this.store.list({ entryType: "client", healthy: true })
@@ -777,6 +791,7 @@ export class RegistryServer {
   }
 
   async stop(): Promise<void> {
+    await this.acpManager?.close();
     if (this.healthCheckTimer) {
       clearInterval(this.healthCheckTimer);
     }

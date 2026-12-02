@@ -1,0 +1,114 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+export function registerAcpTools(
+  server: McpServer,
+  registryUrl: string,
+  identity: () => string,
+) {
+  async function request(path: string, body?: unknown) {
+    try {
+      const response = await fetch(`${registryUrl}/acp${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "X-OAB-ACP": "1",
+          "X-OAB-Identity": identity(),
+          "Content-Type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(35000),
+      });
+      const data = await response.json();
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(data, null, 2) },
+        ],
+        ...(!response.ok ? { isError: true } : {}),
+      };
+    } catch (error) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text" as const,
+            text: `ACP gateway request failed: ${(error as Error).message}. Ensure the registry is running and has been updated.`,
+          },
+        ],
+      };
+    }
+  }
+  server.registerTool(
+    "acp_delegate",
+    {
+      description:
+        "Delegate a task to a gateway-managed ACP subagent (Codex, Claude, Antigravity). No agent terminal is needed. For a new session supply provider and absolute cwd. To follow up, supply sessionId instead. Returns sessionId and run.id immediately; call acp_wait until completed. Reuse requestId when retrying a submission to avoid duplicate work. Session history and progress appear in the dashboard. Inspect pending permissions before approving with acp_permission. Never silently retry failed/interrupted tasks that may have changed files.",
+      inputSchema: {
+        provider: z.enum(["codex", "claude", "antigravity"]).optional(),
+        cwd: z.string().optional(),
+        sessionId: z.string().uuid().optional(),
+        task: z.string().min(1).max(100000),
+        title: z.string().max(120).optional(),
+        requestId: z.string().max(128).optional(),
+      },
+    },
+    async (input) =>
+      request("/delegate", {
+        ...input,
+        requestId: input.requestId ?? randomUUID(),
+      }),
+  );
+  server.registerTool(
+    "acp_sessions",
+    {
+      description:
+        "List durable ACP subagent sessions in this identity namespace, including stopped sessions available for follow-up.",
+      inputSchema: {},
+    },
+    async () => request("/sessions"),
+  );
+  server.registerTool(
+    "acp_session",
+    {
+      description:
+        "Read an ACP session's tasks, responses, recent tool activity and pending permission. Does not start the agent.",
+      inputSchema: { sessionId: z.string().uuid() },
+    },
+    async ({ sessionId }) => request(`/sessions/${sessionId}`),
+  );
+  server.registerTool(
+    "acp_wait",
+    {
+      description:
+        "Wait up to 25 seconds for an ACP task, or return early when it needs permission. A running result is not a failure: call again. Returns the accumulated response and session state.",
+      inputSchema: {
+        runId: z.string().uuid(),
+        waitMs: z.number().int().min(0).max(25000).optional(),
+      },
+    },
+    async (input) => request("/wait", input),
+  );
+  server.registerTool(
+    "acp_stop",
+    {
+      description:
+        "Cancel a session's active task and stop its ACP process. Keep history and native session ID for later resumption where supported. Does not roll back file changes.",
+      inputSchema: { sessionId: z.string().uuid() },
+    },
+    async ({ sessionId }) => request(`/sessions/${sessionId}/stop`, {}),
+  );
+  server.registerTool(
+    "acp_permission",
+    {
+      description:
+        "Answer one pending subagent permission request. Review its title, details and action against the user's authorized task before allowing it. Only one-time approval is supported; never approves future requests.",
+      inputSchema: {
+        sessionId: z.string().uuid(),
+        permissionId: z.string().uuid(),
+        allow: z.boolean(),
+      },
+    },
+    async ({ sessionId, ...body }) =>
+      request(`/sessions/${sessionId}/permission`, body),
+  );
+}
