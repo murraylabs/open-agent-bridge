@@ -3,13 +3,12 @@
 ## Requisitos
 
 - Node.js `>=22`
-- `pnpm`
+- `pnpm` 10 (versión fijada en `package.json`)
 
 ## Instalación para desarrollo
 
 ```bash
-pnpm install
-cd dashboard && pnpm install
+pnpm install --frozen-lockfile
 ```
 
 ## Layout del repositorio
@@ -24,8 +23,9 @@ src/
   skills/
   types/
 dashboard/
-dist/
-PLAN.md
+docs/
+examples/
+plugins/
 ```
 
 ## Flujo recomendado
@@ -93,7 +93,7 @@ Acciones:
 
 ## Exportaciones públicas
 
-Desde [`src/index.ts`](/Users/kevin/Documents/dev_projects/open-agent-bridge/src/index.ts):
+Desde [`src/index.ts`](../src/index.ts):
 
 - servidores: `AgentServer`, `RegistryServer`
 - clientes: `A2AClient`, `RegistryClient`
@@ -121,14 +121,14 @@ Si no detecta nada:
 - `RegistryServer` usa estado en memoria; reinicios limpian registro de agentes.
 - Las tasks tambien viven en memoria dentro de cada `TaskStore`.
 - `dashboard/dist` es un artefacto importante si se quiere servir UI desde el registry.
-- `dist/` y `dashboard/dist/` ya existen en este repositorio; al documentar no asumir que siempre estan actualizados.
+- `dist/` y `dashboard/dist/` se generan localmente y no se versionan en Git.
 
 ## Limitaciones técnicas visibles
 
 - `A2AClient.sendTaskSubscribe()` y el flujo SSE asociado aun tienen TODOs.
 - `StateGraph` no cubre todos los casos de ejecución de grafos complejos.
-- No hay tests automatizados dentro del repo hoy; la verificación actual es por builds y pruebas manuales.
-- No hay autenticación, autorización ni persistencia.
+- `pnpm test` ejecuta los tests de Vitest; `pnpm typecheck` comprueba código y tests. La entrega a sesiones reales requiere verificación manual.
+- No hay autenticación ni autorización. Las conversaciones y los ACKs persisten en SQLite bajo `~/.open-agent-bridge/`.
 
 ## Checklist de verificación manual
 
