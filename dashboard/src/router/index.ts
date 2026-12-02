@@ -23,6 +23,11 @@ const routes: RouteRecordRaw[] = [
     name: "plans",
     component: () => import("@/views/PlansView.vue"),
   },
+  {
+    path: "/connections",
+    name: "connections",
+    component: () => import("@/views/ConnectionsView.vue"),
+  },
   // Legacy redirect
   {
     path: "/channels",

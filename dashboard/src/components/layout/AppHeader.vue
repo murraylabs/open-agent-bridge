@@ -100,6 +100,7 @@ const tabs = [
   { to: "/", label: "agents" },
   { to: "/inbox", label: "inbox" },
   { to: "/plans", label: "plans" },
+  { to: "/connections", label: "connections" },
 ];
 
 const pendingCount = ref(0);

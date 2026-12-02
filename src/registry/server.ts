@@ -4,6 +4,8 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { WebSocketServer, WebSocket } from "ws";
+import { ConnectionsService } from "../connections/service.js";
+import { connectionsRouter } from "../connections/routes.js";
 import { AgentStore } from "./store.js";
 import { RegistryEventBus } from "./events.js";
 import { ChannelStore } from "./channel-store.js";
@@ -59,6 +61,12 @@ export class RegistryServer {
 
   private setupRoutes(): void {
     this.app.use(express.json());
+    this.app.use("/connections", connectionsRouter(new ConnectionsService({
+      registryUrl: `http://localhost:${this.port}`,
+      liveClients: () => this.store.list({ entryType: "client", healthy: true })
+        .filter((entry) => this.agentWsMap.get(entry.agentId)?.readyState === WebSocket.OPEN)
+        .map((entry) => entry.clientInfo?.clientName ?? ""),
+    })));
 
     // CORS headers for browser access
     this.app.use((_req, res, next) => {
