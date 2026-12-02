@@ -19,6 +19,8 @@
   --border-dim: #333333;
   --border-mid: #454545;
   --border-strong: #007acc;
+  --control-border: #65788b;
+  --heading: #9cdcfe;
   --shadow-lg: none;
   --shadow-md: none;
   --blue: #75beff;
@@ -305,7 +307,7 @@ a {
   font-family: var(--font-display);
   font-size: 14px;
   line-height: 1.5;
-  color: var(--text);
+  color: var(--heading);
   font-weight: 600;
 }
 
@@ -369,7 +371,7 @@ a {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: var(--text-dim);
+  color: var(--heading);
 }
 
 .section-label--accent {
@@ -545,7 +547,7 @@ a {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: var(--text-dim);
+  color: var(--heading);
 }
 
 .toolbar-count {
@@ -560,6 +562,8 @@ a {
 
 .select-wrap {
   position: relative;
+  width: 100%;
+  min-width: 0;
 }
 
 .select-caret {
@@ -568,7 +572,7 @@ a {
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
-  color: var(--text-dim);
+  color: var(--blue);
   font-size: 13px;
 }
 
@@ -584,6 +588,31 @@ a {
   color: var(--text-ink);
   outline: none;
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.sig-select {
+  appearance: none;
+  min-width: 0;
+  min-height: 34px;
+  border-color: var(--control-border);
+  background: var(--surface-0);
+  text-overflow: ellipsis;
+}
+
+.sig-select:hover {
+  border-color: var(--blue);
+  background: var(--surface-1);
+}
+
+.select-wrap:focus-within .select-caret {
+  color: var(--blue);
+}
+
+.dashboard-grid > .app-column > .panel > .panel-header {
+  height: 92px;
+  min-height: 92px;
+  align-items: flex-start;
+  flex-shrink: 0;
 }
 
 .sig-select:focus,
@@ -976,7 +1005,7 @@ a {
   font-family: var(--font-display);
   font-size: 14px;
   margin: 0;
-  color: var(--text);
+  color: var(--heading);
   font-weight: 600;
 }
 
@@ -1000,7 +1029,7 @@ a {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: var(--text-dim);
+  color: var(--heading);
 }
 
 .detail-list {
@@ -1085,6 +1114,10 @@ a {
 }
 
 @media (max-width: 900px) {
+  .dashboard-grid > .app-column > .panel > .panel-header {
+    height: auto;
+  }
+
   .app-header {
     height: auto;
     padding: 12px;

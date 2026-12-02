@@ -1,5 +1,5 @@
 <template>
-  <div class="toolbar">
+  <div class="toolbar trace-toolbar">
     <div class="toolbar-field">
       <label class="toolbar-label">Agent</label>
       <div class="select-wrap">
@@ -104,6 +104,24 @@ function clientLabel(name?: string): string {
 </script>
 
 <style scoped>
+.trace-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.trace-toolbar .toolbar-field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.trace-toolbar .toolbar-count {
+  flex: 1 0 100%;
+  justify-content: flex-end;
+  min-height: 20px;
+  margin-left: 0;
+}
+
 .trace-count-active {
   color: var(--text-ink);
 }
