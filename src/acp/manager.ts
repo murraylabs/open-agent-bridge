@@ -28,6 +28,8 @@ export type ConnectionFactory = (
 interface Runtime {
   connection: AcpConnection;
   ready: boolean;
+  modelConfigId?: string;
+  legacyModels?: boolean;
   idleTimer?: NodeJS.Timeout;
   permission?: {
     id: string;
@@ -112,6 +114,7 @@ export class AcpManager {
       const session = this.session(prior.sessionId, identity);
       if (
         prior.prompt !== input.task ||
+        prior.requestedModelId !== input.modelId ||
         (input.sessionId && input.sessionId !== session.id) ||
         (input.provider && input.provider !== session.provider) ||
         (input.cwd && realpathSync(input.cwd) !== session.cwd)
@@ -165,6 +168,7 @@ export class AcpManager {
       sessionId: session.id,
       requestId: input.requestId,
       prompt: input.task,
+      requestedModelId: input.modelId,
       response: "",
       state: "running",
       createdAt: Date.now(),
@@ -189,6 +193,14 @@ export class AcpManager {
       let s = this.session(id);
       const run = this.run(runId);
       if (run.state !== "running") return;
+      const modelId = run.requestedModelId ?? s.selectedModelId;
+      if (modelId) {
+        await this.selectModel(s, runtime, modelId);
+        s = this.session(id);
+      }
+      if (this.run(runId).state !== "running") return;
+      run.modelId = s.modelId;
+      this.store.saveRun(run, s.identity);
       s.state = "running";
       this.record(s, "running", "Agent is working", run);
       const result = await runtime.connection.call(
@@ -279,6 +291,9 @@ export class AcpManager {
     if (!latest.nativeSessionId)
       throw new Error("Agent did not return an ACP session ID");
     latest.resumable = Boolean(init.agentCapabilities?.loadSession);
+    delete latest.modelId;
+    delete latest.availableModels;
+    this.captureModels(latest, runtime, result);
     this.store.saveSession(latest);
     runtime.ready = true;
     this.record(
@@ -290,11 +305,81 @@ export class AcpManager {
     );
     return runtime;
   }
+  private captureModels(s: Pick<AcpSession, "modelId" | "availableModels">, rt: Runtime, result: any) {
+    const config = result.configOptions?.find(
+      (c: any) => c.type === "select" && (c.category === "model" || c.id === "model"),
+    );
+    if (config) {
+      rt.modelConfigId = config.id;
+      s.modelId = config.currentValue;
+      s.availableModels = (config.options ?? []).flatMap((o: any) => o.options ?? [o])
+        .map((o: any) => ({ modelId: o.value, name: o.name }));
+    } else if (result.models) {
+      delete rt.modelConfigId;
+      rt.legacyModels = true;
+      s.modelId = result.models.currentModelId;
+      s.availableModels = result.models.availableModels;
+    }
+  }
+  private async selectModel(s: AcpSession, rt: Runtime, modelId: string) {
+    if (!s.availableModels?.some((m) => m.modelId === modelId))
+      throw new Error(`Model "${modelId}" is not available. Available models: ${s.availableModels?.map((m) => m.modelId).join(", ") || "provider did not advertise model selection"}`);
+    if (s.modelId !== modelId) {
+      if (rt.modelConfigId) {
+        const result = await rt.connection.call("session/set_config_option", {
+          sessionId: s.nativeSessionId, configId: rt.modelConfigId, value: modelId,
+        });
+        this.captureModels(s, rt, result);
+        if (s.modelId !== modelId)
+          throw new Error(`Provider did not confirm model "${modelId}"`);
+      } else if (rt.legacyModels) {
+        await rt.connection.call("session/set_model", { sessionId: s.nativeSessionId, modelId });
+        s.modelId = modelId;
+      } else throw new Error("Provider does not support ACP model selection");
+    }
+    // A stop during the selection RPC must not resurrect the cancelled task.
+    const latest = this.session(s.id);
+    if (!latest.activeRunId || latest.activeRunId !== s.activeRunId || this.runtimes.get(s.id) !== rt) return;
+    latest.modelId = s.modelId;
+    latest.availableModels = s.availableModels;
+    latest.selectedModelId = modelId;
+    this.record(latest, "model", `Model: ${modelId}`, this.store.run(latest.activeRunId));
+  }
+  async models(provider: AcpProvider, cwd: string) {
+    if (!isAbsolute(cwd) || !statSync(cwd).isDirectory())
+      throw new Error("cwd must be an absolute directory");
+    const connection = this.factory(provider, realpathSync(cwd), {
+      update: () => {}, exited: () => {},
+      permission: async () => ({ outcome: { outcome: "cancelled" } }),
+    });
+    try {
+      const init = await connection.call("initialize", {
+        protocolVersion: 1, clientCapabilities: {},
+        clientInfo: { name: "open-agent-bridge-gateway", version: "0.1.0" },
+      });
+      if (init.protocolVersion !== 1) throw new Error("Unsupported ACP protocol version");
+      const result = await connection.call("session/new", { cwd: realpathSync(cwd), mcpServers: [] });
+      const state: Pick<AcpSession, "modelId" | "availableModels"> = {};
+      this.captureModels(state, { connection, ready: false }, result);
+      return { provider, modelId: state.modelId, availableModels: state.availableModels ?? [] };
+    } finally { connection.close(); }
+  }
   private update(id: string, params: any) {
     const rt = this.runtimes.get(id);
     if (!rt?.ready) return; // Ignore history replay during session/load.
     const s = this.session(id);
-    if (!s.activeRunId || params.sessionId !== s.nativeSessionId) return;
+    if (params.sessionId !== s.nativeSessionId) return;
+    if (params.update?.sessionUpdate === "config_option_update") {
+      this.captureModels(s, rt, params.update);
+      this.store.saveSession(s);
+      return;
+    }
+    if (params.update?.sessionUpdate === "current_model_update") {
+      s.modelId = params.update.currentModelId;
+      this.store.saveSession(s);
+      return;
+    }
+    if (!s.activeRunId) return;
     const run = this.store.run(s.activeRunId);
     if (!run || run.state !== "running") return;
     const u = params.update;

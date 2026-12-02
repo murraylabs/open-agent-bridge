@@ -4,6 +4,7 @@ import type { AcpManager } from "./manager.js";
 
 export const delegateSchema = z
   .object({
+    modelId: z.string().trim().min(1).max(256).optional(),
     provider: z.enum(["codex", "claude", "antigravity"]).optional(),
     cwd: z.string().max(4096).optional(),
     sessionId: z.string().uuid().optional(),
@@ -70,6 +71,15 @@ export function acpRouter(manager: () => AcpManager): Router {
     } catch (e) {
       res.status(404).json({ error: (e as Error).message });
     }
+  });
+  router.post("/models", async (req, res) => {
+    const parsed = z.object({
+      provider: z.enum(["codex", "claude", "antigravity"]),
+      cwd: z.string().min(1).max(4096),
+    }).strict().safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: "Invalid model discovery request" }); return; }
+    try { res.json(await manager().models(parsed.data.provider, parsed.data.cwd)); }
+    catch (e) { res.status(409).json({ error: (e as Error).message }); }
   });
   router.post("/delegate", (req, res) => {
     const parsed = delegateSchema.safeParse(req.body);

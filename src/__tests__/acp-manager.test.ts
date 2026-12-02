@@ -15,11 +15,14 @@ afterEach(async () => {
 function harness(
   options: {
     resume?: boolean;
+    metadata?: any;
+    select?: (method: string, params: any) => Promise<any>;
     prompt?: (cb: AcpCallbacks, params: any) => Promise<any>;
     store?: AcpStore;
   } = {},
 ) {
   const calls: string[] = [];
+  const selections: any[] = [];
   const closed = vi.fn();
   let cb!: AcpCallbacks;
   const factory: ConnectionFactory = (_provider, _cwd, callbacks) => {
@@ -33,7 +36,7 @@ function harness(
             protocolVersion: 1,
             agentCapabilities: { loadSession: options.resume ?? true },
           };
-        if (method === "session/new") return { sessionId: "native-123" };
+        if (method === "session/new") return { sessionId: "native-123", ...options.metadata };
         if (method === "session/load") {
           cb.update({
             sessionId: "native-123",
@@ -42,7 +45,11 @@ function harness(
               content: { type: "text", text: "OLD REPLAY" },
             },
           });
-          return {};
+          return options.metadata ?? {};
+        }
+        if (method === "session/set_model" || method === "session/set_config_option") {
+          selections.push(params);
+          return options.select ? options.select(method, params) : {};
         }
         if (method === "session/prompt")
           return new Promise((resolve, reject) => {
@@ -80,6 +87,7 @@ function harness(
   return {
     manager,
     calls,
+    selections,
     closed,
     get callbacks() {
       return cb;
@@ -253,4 +261,75 @@ it("retains history and marks unfinished work interrupted on gateway restart", a
   });
   await h.manager.wait(next.run.id, "global", 2000);
   expect(h.calls).toContain("session/load");
+});
+
+const modelMetadata = { models: {
+  currentModelId: "carbon", availableModels: [
+    { modelId: "carbon", name: "Carbon" }, { modelId: "neon", name: "Neon" },
+  ],
+} };
+it("discovers models without prompting and closes the discovery process", async () => {
+  const h = harness({ metadata: modelMetadata });
+  expect(await h.manager.models("antigravity", tmpdir())).toMatchObject({ modelId: "carbon", availableModels: modelMetadata.models.availableModels });
+  expect(h.calls).not.toContain("session/prompt");
+  expect(h.closed).toHaveBeenCalledOnce();
+});
+it("sets the requested model before prompting, persists it, and reapplies it after resume", async () => {
+  const h = harness({ metadata: modelMetadata });
+  const first = h.manager.delegate({ ...task, modelId: "neon" });
+  const done = await h.manager.wait(first.run.id, "global", 2000);
+  expect(done.run).toMatchObject({ state: "completed", modelId: "neon" });
+  expect(h.calls.indexOf("session/set_model")).toBeLessThan(h.calls.indexOf("session/prompt"));
+  expect(h.selections[0]).toEqual({ sessionId: "native-123", modelId: "neon" });
+  expect(() => h.manager.delegate({ ...task, modelId: "carbon" })).toThrow(/different task/);
+  h.manager.stop(first.session.id);
+  const next = h.manager.delegate({ sessionId: first.session.id, task: "next", requestId: "next" });
+  expect((await h.manager.wait(next.run.id, "global", 2000)).run.modelId).toBe("neon");
+  expect(h.selections).toHaveLength(2);
+  const third = h.manager.delegate({ sessionId: first.session.id, task: "switch", requestId: "third", modelId: "carbon" });
+  expect((await h.manager.wait(third.run.id, "global", 2000)).run.modelId).toBe("carbon");
+  // Retrying an earlier run uses its original requested model, not the latest session setting.
+  expect(h.manager.delegate({ ...task, modelId: "neon" }).run.id).toBe(first.run.id);
+});
+it("uses grouped model config options in preference to legacy models", async () => {
+  const config = (value: string) => [{ id: "llm", category: "model", type: "select", currentValue: value, options: [{ group: "models", name: "Models", options: [{ value: "carbon", name: "Carbon" }, { value: "neon", name: "Neon" }] }] }];
+  const h = harness({ metadata: { ...modelMetadata, configOptions: config("carbon") }, select: async (_method, params) => ({ configOptions: config(params.value) }) });
+  const first = h.manager.delegate({ ...task, modelId: "neon" });
+  expect((await h.manager.wait(first.run.id, "global", 2000)).run).toMatchObject({ state: "completed", modelId: "neon" });
+  expect(h.calls).toContain("session/set_config_option");
+  expect(h.calls).not.toContain("session/set_model");
+  expect(h.selections[0]).toMatchObject({ configId: "llm", value: "neon" });
+});
+it.each(["unavailable", "rejected", "unsupported"])("never prompts on %s model selection", async (failure) => {
+  const h = harness({ metadata: failure === "unsupported" ? {} : modelMetadata, select: async () => { throw new Error("Selection rejected"); } });
+  const first = h.manager.delegate({ ...task, modelId: failure === "unavailable" ? "missing" : "neon" });
+  const done = await h.manager.wait(first.run.id, "global", 2000);
+  expect(done.run.state).toBe("failed");
+  expect(h.calls).not.toContain("session/prompt");
+});
+it("keeps provider defaults when no model is requested", async () => {
+  const h = harness({ metadata: modelMetadata });
+  const first = h.manager.delegate(task);
+  expect((await h.manager.wait(first.run.id, "global", 2000)).run.modelId).toBe("carbon");
+  expect(h.selections).toHaveLength(0);
+});
+
+it("does not send a prompt or revive a task stopped during model selection", async () => {
+  let release!: () => void;
+  const h = harness({ metadata: modelMetadata, select: () => new Promise((resolve) => { release = () => resolve({}); }) });
+  const first = h.manager.delegate({ ...task, modelId: "neon" });
+  await vi.waitFor(() => expect(h.selections).toHaveLength(1));
+  h.manager.stop(first.session.id);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(h.manager.run(first.run.id).state).toBe("cancelled");
+  expect(h.manager.detail(first.session.id).session.state).toBe("stopped");
+  expect(h.calls).not.toContain("session/prompt");
+});
+it("rejects a config response that does not confirm the requested model", async () => {
+  const configOptions = [{ id: "model", type: "select", currentValue: "carbon", options: [{ value: "neon", name: "Neon" }, { value: "carbon", name: "Carbon" }] }];
+  const h = harness({ metadata: { configOptions }, select: async () => ({ configOptions }) });
+  const first = h.manager.delegate({ ...task, modelId: "neon" });
+  expect((await h.manager.wait(first.run.id, "global", 2000)).run.error).toMatch(/did not confirm/);
+  expect(h.calls).not.toContain("session/prompt");
 });
