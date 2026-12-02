@@ -1154,6 +1154,19 @@ The dashboard is a Vue 3 SPA served by the registry at `http://localhost:4999/da
 
 The interface uses a compact dark editor theme, system fonts, and a consistent 12–14px type scale.
 
+### Client connections
+
+Open **Connections** in the dashboard to detect Codex, Claude Code and Antigravity in the registry's environment (Windows, WSL, macOS or Linux). Installation, authentication, bridge configuration and a live session are shown separately.
+
+- **Sign in…** shows the client's native login command. Run it in the indicated environment, complete its terminal/browser flow, then recheck. No provider credentials are entered or stored in the dashboard.
+- **Set up bridge…** shows the affected scope before you choose **Connect client**. Claude receives a project `.mcp.json` entry; Codex receives a user-level MCP entry; Antigravity receives its user plugin. Existing entries are preserved and invalid configuration is refused. Antigravity requires `open-agent-bridge` on PATH.
+- Restart the client and approve its MCP connection, then choose **Test connection**. This checks for a healthy live bridge WebSocket; it does not send a model prompt or certify end-to-end AI delivery.
+- Monitoring choices are stored atomically in `~/.open-agent-bridge/config.json` (version 1, owner-only on Unix). Pausing monitoring does not disconnect or sign out a client. Provider logins remain in the clients' own stores. Existing conversation and daemon state paths are unchanged.
+
+Antigravity has no automatic login-status probe here; it shows “unknown” until you verify sign-in in its own UI. A dedicated Gemini CLI integration is not included.
+
+The new `/connections` endpoints require a local dashboard origin/host and a custom request header. This protection applies to connection settings and setup; it does not change the legacy registry API's access policy.
+
 Build the dashboard:
 
 ```bash
