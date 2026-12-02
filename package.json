@@ -1,6 +1,7 @@
 {
   "name": "open-agent-bridge",
   "version": "0.1.0",
+  "packageManager": "pnpm@10.34.9",
   "description": "Local agent communication protocol — A2A + MCP + WebSocket",
   "type": "module",
   "bin": {
@@ -17,7 +18,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc && cp src/client/opencode-plugin/agent-bridge.ts src/client/opencode-plugin/tui.ts dist/client/opencode-plugin/ && cp src/client/opencode-plugin/package.json dist/client/opencode-plugin/package.json && mkdir -p dist/client/pi-extension && cp src/client/pi-extension/agent-bridge.ts dist/client/pi-extension/agent-bridge.ts",
+    "build": "tsc -p tsconfig.build.json && cp src/client/opencode-plugin/agent-bridge.ts src/client/opencode-plugin/tui.ts dist/client/opencode-plugin/ && cp src/client/opencode-plugin/package.json dist/client/opencode-plugin/package.json && mkdir -p dist/client/pi-extension && cp src/client/pi-extension/agent-bridge.ts dist/client/pi-extension/agent-bridge.ts",
+    "typecheck": "tsc --noEmit",
     "dev": "tsx src/cli/index.ts",
     "start": "node dist/cli/index.js",
     "clean": "rm -rf dist",

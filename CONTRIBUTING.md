@@ -25,6 +25,8 @@ Strip secrets before posting. `CLAUDE_CODE_MESSAGING_TOKEN` and `ANTIGRAVITY_CSR
 
 Requirements: Node.js ≥ 22 and pnpm 10.
 
+`package.json` pins the pnpm version used by Corepack and CI.
+
 ```bash
 git clone https://github.com/kevinArgueta96/open-agent-bridge.git
 cd open-agent-bridge
@@ -42,12 +44,21 @@ pnpm build
 ## Checks — the same ones CI runs
 
 ```bash
-pnpm build
+pnpm typecheck
+pnpm build:all
 pnpm test
 pnpm biome check src/ --diagnostic-level=error
 ```
 
 `pnpm lint` shows warnings and infos too. Fix the ones you touch, but only errors fail CI.
+
+`pnpm typecheck` checks source and tests. `pnpm build` emits only runtime code;
+`pnpm build:all` also builds and bundles the dashboard. Run `pnpm clean` once
+when upgrading an existing checkout to remove previously compiled tests from `dist/`.
+
+For manual MCP configuration, use `.mcp.json.example` (JSON) or
+`mcp-example-codex.toml` (Codex). Both assume the installed binary is on PATH;
+`oab init` generates configuration for a local checkout automatically.
 
 **Running the tests from inside an agent session.** A Claude Code session exports `CLAUDE_CODE_MESSAGING_SOCKET` and `CLAUDE_CODE_MESSAGING_TOKEN` to every child process, including your test runner. Unset them so no test can write into your live session:
 

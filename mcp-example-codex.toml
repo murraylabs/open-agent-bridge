@@ -1,0 +1,6 @@
+# Requires open-agent-bridge on PATH (see README installation instructions).
+# The adapter uses the client session's working directory as its project.
+[mcp_servers.open_agent_bridge]
+command = "open-agent-bridge"
+args = ["mcp", "start"]
+startup_timeout_sec = 20
