@@ -16,6 +16,7 @@
  *   channel_inbox          — inspect pending channel conversations
  */
 
+import { registerAcpTools } from "../acp/mcp-tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createHash } from "node:crypto";
@@ -429,6 +430,7 @@ export class McpAgentBridge {
         capabilities: { experimental: { "claude/channel": {} } },
         instructions:
           "open-agent-bridge — multi-agent communication hub.\n\n" +
+          "For gateway-managed subagents use acp_delegate(provider, cwd, task), then acp_wait(runId). Follow up with acp_delegate(sessionId, task). ACP sessions and progress are visible in the dashboard. Use acp_sessions/acp_session to recover history, acp_permission for pending approvals, and acp_stop to release a session.\n\n" +
           "Tools:\n" +
           "  • agent_bridge_guide(topic='all') — usage guide for setup, sending, replies, ACK states, and troubleshooting.\n" +
           "  • list_agents(includeClients=true) — discover peers; client-session rows include a peer-type label " +
@@ -1177,6 +1179,7 @@ export class McpAgentBridge {
   // ── Meta-tools ─────────────────────────────────────────────────────────────
 
   private registerMetaTools(): void {
+    registerAcpTools(this.server, this.options.registryUrl ?? "http://localhost:4999", () => this.options.identity ?? "global");
     this.registerGuideTools();
     this.registerDiscoveryTools();
     this.registerConversationManagementTools();

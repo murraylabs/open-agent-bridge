@@ -1,0 +1,71 @@
+import { createServer, type Server } from "node:http";
+import express from "express";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { acpRouter } from "../acp/routes.js";
+import type { AcpManager } from "../acp/manager.js";
+let server: Server;
+let base: string;
+const manager = {
+  list: vi.fn(() => []),
+  delegate: vi.fn(() => ({ run: { id: "r" } })),
+  detail: vi.fn(() => ({})),
+  stop: vi.fn(),
+};
+beforeEach(async () => {
+  vi.clearAllMocks();
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/acp",
+    acpRouter(() => manager as unknown as AcpManager),
+  );
+  server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+const headers = {
+  "Content-Type": "application/json",
+  "X-OAB-ACP": "1",
+  "X-OAB-Identity": "master",
+};
+it("passes master identity and validates task inputs", async () => {
+  const response = await fetch(base + "/acp/delegate", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      provider: "claude",
+      cwd: "/tmp",
+      task: "hello",
+      requestId: "test",
+    }),
+  });
+  expect(response.status).toBe(202);
+  expect(manager.delegate).toHaveBeenCalledWith(
+    expect.objectContaining({ provider: "claude" }),
+    "master",
+  );
+  const invalid = await fetch(base + "/acp/delegate", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ provider: "shell", task: "bad", requestId: "test" }),
+  });
+  expect(invalid.status).toBe(400);
+});
+it("rejects unrelated browser origins and missing headers before starting an agent", async () => {
+  for (const extra of [
+    { Origin: "https://evil.example" },
+    { "X-OAB-ACP": "" },
+  ] as Record<string, string>[]) {
+    const result = await fetch(base + "/acp/delegate", {
+      method: "POST",
+      headers: { ...headers, ...extra },
+      body: "{}",
+    });
+    expect(result.status).toBe(403);
+  }
+  expect(manager.delegate).not.toHaveBeenCalled();
+});

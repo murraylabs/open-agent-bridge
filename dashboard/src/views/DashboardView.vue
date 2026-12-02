@@ -8,13 +8,13 @@
         title="Drag to resize · Arrow keys to adjust · Double-click to reset"
         @pointerdown="startDrag($event, 'left')" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
         @keydown="resizeWithKey($event, 'left')" @dblclick="resetWidth('left')" />
-      <div id="dashboard-trace" class="app-column"><TraceTimeline /></div>
+      <div id="dashboard-trace" class="app-column"><AcpSessionPanel v-if="acp.selectedId" mode="trace" /><TraceTimeline v-else /></div>
       <div class="panel-divider panel-divider--right" role="separator" tabindex="0" aria-label="Resize Trace and Messages" aria-orientation="vertical" aria-controls="dashboard-messages"
         :aria-valuemin="240" :aria-valuemax="rightMax" :aria-valuenow="rightWidth" :aria-valuetext="`${rightWidth} pixels`"
         title="Drag to resize · Arrow keys to adjust · Double-click to reset"
         @pointerdown="startDrag($event, 'right')" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
         @keydown="resizeWithKey($event, 'right')" @dblclick="resetWidth('right')" />
-      <div id="dashboard-messages" class="app-column"><ClientMessagePanel /></div>
+      <div id="dashboard-messages" class="app-column"><AcpSessionPanel v-if="acp.selectedId" mode="messages" /><ClientMessagePanel v-else /></div>
     </div>
   </div>
 </template>
@@ -25,6 +25,12 @@ import AppHeader from "@/components/layout/AppHeader.vue";
 import AgentGrid from "@/components/agents/AgentGrid.vue";
 import TraceTimeline from "@/components/trace/TraceTimeline.vue";
 import ClientMessagePanel from "@/components/chat/ClientMessagePanel.vue";
+
+import AcpSessionPanel from "@/components/acp/AcpSessionPanel.vue";
+import { useAcpStore } from "@/stores/acp";
+const acp = useAcpStore();
+onMounted(acp.start);
+onUnmounted(acp.stop);
 
 type Side = "left" | "right";
 const storageKey = "oab.dashboard.panel-widths.v1";

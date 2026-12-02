@@ -1154,6 +1154,31 @@ The dashboard is a Vue 3 SPA served by the registry at `http://localhost:4999/da
 
 The interface uses a compact dark editor theme, system fonts, and a consistent 12–14px type scale.
 
+### Gateway-managed ACP subagents
+
+The gateway can own subagent sessions for a master agent. Start only the registry; the master delegates through its bridge MCP tools, and the dashboard observes the work. No separate Claude/Codex/Antigravity terminal or dashboard launch action is needed.
+
+Install the ACP adapters in the same environment as the gateway and sign in with the providers' normal clients:
+
+```bash
+npm install -g @agentclientprotocol/codex-acp @agentclientprotocol/claude-agent-acp
+# Antigravity uses its installed agy acp command.
+open-agent-bridge registry start --port 4999
+```
+
+Reload the master's MCP connection after upgrading the bridge. The workflow is:
+
+1. `acp_delegate(provider="claude", cwd="/absolute/project/path", task="Review the parser", requestId="review-parser-1")` returns a durable `session.id` and `run.id`. Providers are `claude`, `codex`, and `antigravity`.
+2. `acp_wait(runId="…")` returns the accumulated response, task state and any pending permission. Calls wait up to 25 seconds; keep polling while the task is running. Permission requests are answered with `acp_permission(sessionId="…", permissionId="…", allow=true/false)` after reviewing the action. Approval is one-time, never a blanket bypass.
+3. Follow up using `acp_delegate(sessionId="…", task="Now explain the second finding", requestId="review-parser-2")`. The gateway reuses the native ACP session and its context. Reuse the **same requestId and task** only to retry a submission after a transport failure; this returns the original run instead of executing it twice.
+4. Use `acp_sessions` and `acp_session` to rediscover sessions and inspect their history. `acp_stop` cancels work and releases the process without deleting history. Cancellation does not undo file changes.
+
+In the dashboard, select a card under **ACP Subagents** to see its persisted activity in Trace and its task/response history in Messages. Output updates during the run. The dashboard is an observer; the master agent owns task submission and permission decisions.
+
+Session IDs, native provider IDs, tasks and replies are stored in `~/.open-agent-bridge/acp.sqlite`. The last 500 activity entries per session are retained. Up to eight ACP processes stay open; idle processes are released after 15 minutes. Returning to a released session uses ACP `session/load` if the provider supports it. Unsupported resumption fails explicitly rather than silently starting a context-free replacement. After a gateway restart, unfinished tasks are marked **interrupted**, never automatically replayed; inspect their effects before retrying.
+
+The ACP endpoints are loopback-only and require a custom request header. MCP calls are scoped to the master's identity namespace; this is local routing isolation, not authentication between different OS users. Provider credentials remain in the providers' own stores. These routes do not replace the existing live-client messaging tools.
+
 ### Client connections
 
 Open **Connections** in the dashboard to detect Codex, Claude Code and Antigravity in the registry's environment (Windows, WSL, macOS or Linux). Installation, authentication, bridge configuration and a live session are shown separately.
