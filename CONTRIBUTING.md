@@ -40,6 +40,7 @@ pnpm build
 - The dashboard is a separate Vue app: `pnpm build:dashboard`, or `pnpm build:all` for everything.
 
 [`docs/development.md`](docs/development.md) has the longer guide: repository layout, builds, and a manual verification checklist.
+[`docs/antigravity.md`](docs/antigravity.md) covers the Antigravity integration and its hooks.
 
 ## Checks — the same ones CI runs
 
@@ -56,8 +57,8 @@ pnpm biome check src/ --diagnostic-level=error
 `pnpm build:all` also builds and bundles the dashboard. Run `pnpm clean` once
 when upgrading an existing checkout to remove previously compiled tests from `dist/`.
 
-For manual MCP configuration, use `.mcp.json.example` (JSON) or
-`mcp-example-codex.toml` (Codex). Both assume the installed binary is on PATH;
+For manual MCP configuration, use [`examples/mcp.json`](examples/mcp.json) (JSON) or
+[`examples/codex.toml`](examples/codex.toml) (Codex). Both assume the installed binary is on PATH;
 `oab init` generates configuration for a local checkout automatically.
 
 **Running the tests from inside an agent session.** A Claude Code session exports `CLAUDE_CODE_MESSAGING_SOCKET` and `CLAUDE_CODE_MESSAGING_TOKEN` to every child process, including your test runner. Unset them so no test can write into your live session:
@@ -145,3 +146,7 @@ Delivery needs live agents, so a change to it is verified by hand on top of the 
 ## License
 
 By contributing you agree that your contributions are licensed under the [MIT License](LICENSE).
+
+## Repository hygiene
+
+Keep generated output, local agent configuration, credentials, caches and scratch notes out of Git. Put reusable configuration examples in `examples/`, maintained documentation in `docs/`, and distributable agent integrations in `plugins/` or `src/client/`. The root `.agents/plugins/` and `.claude-plugin/` directories contain marketplace manifests and are part of the product.

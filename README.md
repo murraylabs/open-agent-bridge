@@ -551,7 +551,7 @@ pnpm run dev -- mcp status
 The MCP `instructions` block intentionally stays compact. The deeper guide — peer-type semantics, send/reply patterns, troubleshooting `delivered_to_bridge` stalls, and per-client setup — lives in skill files loaded on demand by each client:
 
 - **Claude Code, Codex, agy:** `plugins/open-agent-bridge/skills/agent-bridge/SKILL.md`, shipped by the shared plugin.
-- **OpenCode:** `.opencode/skills/open-agent-bridge/SKILL.md` (project-local, auto-scanned by OpenCode), with a `references/` folder covering peer types, send/reply patterns, delivery states, routing rules, the troubleshooting ladder, and the injection prompt contract.
+- **OpenCode and other MCP clients:** use `agent_bridge_guide` for the same guidance without repository-local skill copies.
 
 The same content can also be queried at runtime from any client via the `agent_bridge_guide` MCP tool — useful for agents that don't load skill files.
 
