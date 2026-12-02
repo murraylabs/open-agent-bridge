@@ -49,7 +49,9 @@ export class RegistryServer {
   private acpManager?: AcpManager;
   private getAcp(): AcpManager {
     this.acpManager ??= new AcpManager(new AcpStore(process.env.OAB_ACP_DB_PATH), (session, kind, text, run) => {
-      this.eventBus.broadcast({ type: "task.update", timestamp: new Date().toISOString(), data: {
+      const timestamp = new Date().toISOString();
+      this.eventBus.broadcast({ type: "task.update", timestamp, data: {
+        timestamp,
         agentId: session.id, agentName: `${session.provider} · ACP`, taskId: run?.id ?? session.id,
         state: session.state, skillId: "acp", payload: { kind, text, sessionId: session.id, cwd: session.cwd },
       } });
