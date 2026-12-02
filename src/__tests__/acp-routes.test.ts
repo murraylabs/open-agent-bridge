@@ -7,6 +7,7 @@ let server: Server;
 let base: string;
 const manager = {
   list: vi.fn(() => []),
+  models: vi.fn(async () => ({ availableModels: [] })),
   delegate: vi.fn(() => ({ run: { id: "r" } })),
   detail: vi.fn(() => ({})),
   stop: vi.fn(),
@@ -40,12 +41,13 @@ it("passes master identity and validates task inputs", async () => {
       provider: "claude",
       cwd: "/tmp",
       task: "hello",
+      modelId: "neon",
       requestId: "test",
     }),
   });
   expect(response.status).toBe(202);
   expect(manager.delegate).toHaveBeenCalledWith(
-    expect.objectContaining({ provider: "claude" }),
+    expect.objectContaining({ provider: "claude", modelId: "neon" }),
     "master",
   );
   const invalid = await fetch(base + "/acp/delegate", {
@@ -68,4 +70,12 @@ it("rejects unrelated browser origins and missing headers before starting an age
     expect(result.status).toBe(403);
   }
   expect(manager.delegate).not.toHaveBeenCalled();
+});
+
+it("validates model discovery and returns provider metadata", async () => {
+  const result = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider: "antigravity", cwd: "/tmp" }) });
+  expect(result.status).toBe(200);
+  expect(manager.models).toHaveBeenCalledWith("antigravity", "/tmp");
+  const invalid = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider: "shell", cwd: "/tmp" }) });
+  expect(invalid.status).toBe(400);
 });

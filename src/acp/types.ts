@@ -20,6 +20,9 @@ export interface AcpSession {
   identity: string;
   title: string;
   nativeSessionId?: string;
+  modelId?: string;
+  selectedModelId?: string;
+  availableModels?: { modelId: string; name: string }[];
   resumable: boolean;
   state: AcpState;
   createdAt: number;
@@ -33,6 +36,8 @@ export interface AcpRun {
   sessionId: string;
   requestId: string;
   prompt: string;
+  requestedModelId?: string;
+  modelId?: string;
   response: string;
   state: "running" | "completed" | "failed" | "cancelled" | "interrupted";
   createdAt: number;
@@ -52,6 +57,7 @@ export interface AcpDetail {
   activity: AcpActivity[];
 }
 export interface AcpDelegate {
+  modelId?: string;
   provider?: AcpProvider;
   cwd?: string;
   sessionId?: string;

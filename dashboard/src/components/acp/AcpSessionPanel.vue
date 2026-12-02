@@ -8,7 +8,7 @@
     <div v-if="!store.detail" class="empty-state">Loading session…</div>
     <div v-else class="scrollable acp-content">
       <template v-if="mode === 'trace'">
-        <div class="acp-summary"><span class="chip chip-cyan">{{ store.detail.session.state.replaceAll('_',' ') }}</span><p>{{ store.detail.session.cwd }}</p><code>{{ store.detail.session.id }}</code></div>
+        <div class="acp-summary"><span class="chip chip-cyan">{{ store.detail.session.state.replaceAll('_',' ') }}</span><p v-if="store.detail.session.modelId">Model: {{ store.detail.session.modelId }}</p><p>{{ store.detail.session.cwd }}</p><code>{{ store.detail.session.id }}</code></div>
         <div v-if="store.detail.session.permission" class="acp-notice"><strong>Awaiting master approval</strong><p>{{ store.detail.session.permission.title }}</p><details v-if="store.detail.session.permission.details"><summary>Requested action</summary><pre>{{ store.detail.session.permission.details }}</pre></details></div>
         <div v-if="store.detail.session.error" class="acp-notice">{{ store.detail.session.error }}</div>
         <details v-for="(event,index) in store.detail.activity" :key="index" class="acp-event">
@@ -25,7 +25,7 @@
         <article v-for="run in store.detail.runs" :key="run.id" class="acp-turn">
           <div class="acp-meta">Master task · {{ new Date(run.createdAt).toLocaleTimeString() }}</div>
           <p class="acp-prompt">{{ run.prompt }}</p>
-          <div class="acp-meta">{{ store.detail.session.provider }} · {{ run.state }}</div>
+          <div class="acp-meta">{{ store.detail.session.provider }}{{ run.modelId ? ` · ${run.modelId}` : '' }} · {{ run.state }}</div>
           <p class="acp-response">{{ run.response || (run.state === 'running' ? 'Waiting for agent output…' : 'No text response.') }}</p>
           <p v-if="run.error" class="acp-notice">{{ run.error }}</p>
           <span class="acp-meta">Run {{ run.id.slice(0,8) }}{{ run.stopReason ? ` · ${run.stopReason}` : '' }}</span>

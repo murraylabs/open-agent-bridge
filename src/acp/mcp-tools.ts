@@ -38,12 +38,17 @@ export function registerAcpTools(
       };
     }
   }
+  server.registerTool("acp_models", {
+    description: "Discover the provider's current default and available model IDs for a workspace. Starts a temporary ACP session without sending a task, then closes the process. Pass an advertised modelId to acp_delegate. Existing session model metadata is also available through acp_session.",
+    inputSchema: { provider: z.enum(["codex", "claude", "antigravity"]), cwd: z.string().min(1) },
+  }, async (input) => request("/models", input));
   server.registerTool(
     "acp_delegate",
     {
       description:
-        "Delegate a task to a gateway-managed ACP subagent (Codex, Claude, Antigravity). No agent terminal is needed. For a new session supply provider and absolute cwd. To follow up, supply sessionId instead. Returns sessionId and run.id immediately; call acp_wait until completed. Reuse requestId when retrying a submission to avoid duplicate work. Session history and progress appear in the dashboard. Inspect pending permissions before approving with acp_permission. Never silently retry failed/interrupted tasks that may have changed files.",
+        "Delegate a task to a gateway-managed ACP subagent (Codex, Claude, Antigravity). No agent terminal is needed. Use acp_models to discover model IDs; pass modelId to select a model before the task (also supported on follow-ups). Omit it to keep the session selection or provider default. For a new session supply provider and absolute cwd. To follow up, supply sessionId instead. Returns sessionId and run.id immediately; call acp_wait until completed. Reuse requestId when retrying a submission to avoid duplicate work. Session history and progress appear in the dashboard. Inspect pending permissions before approving with acp_permission. Never silently retry failed/interrupted tasks that may have changed files.",
       inputSchema: {
+        modelId: z.string().trim().min(1).max(256).optional(),
         provider: z.enum(["codex", "claude", "antigravity"]).optional(),
         cwd: z.string().optional(),
         sessionId: z.string().uuid().optional(),
