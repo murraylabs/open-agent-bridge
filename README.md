@@ -252,7 +252,7 @@ Claude Code
 ### Requirements
 
 - Node.js `>=22`
-- pnpm `>=9` and `git` (to build and install)
+- pnpm 10 and `git` (to build and install)
 - (Optional) `claude` (≥ 2.1.224), `codex` (≥ 0.162), `opencode` (2.x), `pi` (`@earendil-works/pi-coding-agent` ≥ 1.3), or `agy` (≥ 1.3) in `$PATH` for the clients you want to bridge
 
 ### Install — Path A: from scratch (nothing cloned yet)
@@ -260,7 +260,7 @@ Claude Code
 ```bash
 # 1. Prerequisites
 node -v                  # must be >= 22
-npm install -g pnpm      # if you don't have pnpm
+npm install -g pnpm@10   # if you don't have pnpm
 
 # 2. Clone
 git clone <repo-url>
