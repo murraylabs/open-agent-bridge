@@ -9,7 +9,7 @@
     </div>
 
     <div class="section-frame panel-divider">
-      <div v-if="agentList.length === 0" class="empty-state">
+      <div v-if="clientList.length === 0 && skillAgentList.length === 0" class="empty-state">
         <div class="empty-state__icon">
           <span>⬡</span>
         </div>

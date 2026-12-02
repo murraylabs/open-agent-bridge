@@ -120,7 +120,7 @@ const argsPreview = computed(() => {
 .border-l-sky { border-left: 6px solid var(--sky); }
 .border-l-violet { border-left: 6px solid var(--violet); }
 .border-l-cyan { border-left: 6px solid var(--sky); }
-.border-l-dim { border-left: 6px solid rgba(72, 55, 46, 0.24); }
+.border-l-dim { border-left: 6px solid var(--border-dim); }
 
 .trace-entry__meta--spaced {
   margin-top: 10px;
@@ -129,6 +129,6 @@ const argsPreview = computed(() => {
 .trace-entry__expanded {
   margin-top: 14px;
   padding-top: 14px;
-  border-top: 1px solid rgba(72, 55, 46, 0.12);
+  border-top: 1px solid var(--border-dim);
 }
 </style>

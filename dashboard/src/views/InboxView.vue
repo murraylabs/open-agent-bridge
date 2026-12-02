@@ -766,7 +766,7 @@ onUnmounted(() => {
 }
 
 .channel-scope-text {
-  font-size: 0.88rem;
+  font-size: 13px;
   color: var(--text-dim);
 }
 
@@ -784,7 +784,7 @@ onUnmounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.8rem;
+  font-size: 12px;
   opacity: 0.7;
   margin-top: 4px;
 }
@@ -802,7 +802,7 @@ onUnmounted(() => {
   padding: 0 4px;
   cursor: pointer;
   color: var(--text-dim);
-  font-size: 0.75rem;
+  font-size: 12px;
   line-height: 1;
   transition: color 0.15s;
 }
@@ -822,14 +822,14 @@ onUnmounted(() => {
 
 .conv-participant-label {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   color: var(--text-ghost);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
 .conv-participant-chip {
-  font-size: 0.68rem;
+  font-size: 12px;
 }
 
 /* Timeline */
@@ -847,8 +847,8 @@ onUnmounted(() => {
 }
 
 .conv-msg-card {
-  background: rgba(221, 186, 154, 0.07);
-  border: 1px solid rgba(221, 186, 154, 0.14);
+  background: var(--border-dim);
+  border: 1px solid var(--border-dim);
   border-radius: 8px;
   padding: 10px 14px;
   cursor: pointer;
@@ -857,7 +857,7 @@ onUnmounted(() => {
 
 .conv-msg-card:hover,
 .conv-msg-card--selected {
-  border-color: rgba(221, 186, 154, 0.35);
+  border-color: var(--border-dim);
 }
 
 .conv-msg-header {
@@ -870,31 +870,31 @@ onUnmounted(() => {
 
 .conv-msg-from {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 12px;
   color: var(--text-ink);
   font-weight: 600;
 }
 
 .conv-msg-kind {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   padding: 2px 7px;
   background: rgba(185, 130, 255, 0.18);
-  color: #7c3aed;
+  color: var(--violet);
   border-radius: 4px;
   border: 1px solid rgba(185, 130, 255, 0.3);
 }
 
 .conv-msg-time {
   font-family: var(--font-mono);
-  font-size: 0.6rem;
-  color: rgba(39, 29, 25, 0.45);
+  font-size: 12px;
+  color: var(--text-dim);
   margin-left: auto;
 }
 
 .conv-msg-body {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 12px;
   color: var(--text-ink);
   white-space: pre-wrap;
   word-break: break-word;
@@ -906,12 +906,12 @@ onUnmounted(() => {
 }
 
 .retry-btn {
-  font-size: 0.65rem;
+  font-size: 12px;
   padding: 1px 6px;
 }
 
 .btn-xs {
-  font-size: 0.65rem;
+  font-size: 12px;
   padding: 2px 7px;
 }
 
@@ -921,15 +921,15 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   padding: 4px 10px;
-  background: rgba(32, 24, 20, 0.5);
-  border-left: 2px solid rgba(221, 186, 154, 0.15);
+  background: var(--surface-2);
+  border-left: 2px solid var(--border-dim);
   margin-left: 14px;
   border-radius: 0 4px 4px 0;
 }
 
 .conv-ack-state {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
@@ -962,13 +962,13 @@ onUnmounted(() => {
 
 .conv-ack-actor {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 12px;
   color: var(--text-dim);
 }
 
 .conv-ack-time {
   font-family: var(--font-mono);
-  font-size: 0.58rem;
+  font-size: 12px;
   color: var(--text-dim);
   margin-left: auto;
   opacity: 0.7;
@@ -997,7 +997,7 @@ onUnmounted(() => {
 
 .actions-section-title {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-ghost);
@@ -1027,13 +1027,13 @@ onUnmounted(() => {
   min-height: 64px;
   max-height: 160px;
   resize: none;
-  background: rgba(32, 24, 20, 0.5);
+  background: var(--surface-2);
   border: 1px solid var(--border-mid);
   border-radius: 8px;
   color: var(--text);
   padding: 8px 10px;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 12px;
   line-height: 1.5;
   transition: border-color 0.15s;
 }
@@ -1051,13 +1051,13 @@ onUnmounted(() => {
 }
 
 .reply-compose-hint {
-  font-size: 0.62rem;
+  font-size: 12px;
   color: var(--text-ghost);
 }
 
 .sent-confirmation {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 12px;
   color: var(--emerald);
 }
 
@@ -1071,7 +1071,7 @@ onUnmounted(() => {
 .msg-detail-row {
   display: flex;
   gap: 10px;
-  font-size: 0.72rem;
+  font-size: 12px;
 }
 
 .msg-detail-key {
@@ -1104,11 +1104,11 @@ onUnmounted(() => {
 }
 
 .conversation-list .conversation-item__token {
-  color: rgba(255, 247, 237, 0.46);
+  color: var(--text-dim);
 }
 
 .sig-select--sm {
-  font-size: 0.78rem;
+  font-size: 12px;
   padding: 3px 24px 3px 8px;
 }
 </style>

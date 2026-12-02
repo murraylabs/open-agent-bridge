@@ -1152,6 +1152,8 @@ All paths share the same channel protocol (`ChannelMessage`, `ChannelAck`, `conv
 
 The dashboard is a Vue 3 SPA served by the registry at `http://localhost:4999/dashboard`. It shows live agent status, channel conversations, and task events. Agents display an **identity badge** and are grouped by their identity namespace, so multi-ticket setups stay legible at a glance.
 
+The interface uses a compact dark editor theme, system fonts, and a consistent 12–14px type scale.
+
 Build the dashboard:
 
 ```bash

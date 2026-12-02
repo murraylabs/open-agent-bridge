@@ -109,10 +109,10 @@ function clientLabel(name?: string): string {
 }
 
 .trace-count-idle {
-  color: rgba(39, 29, 25, 0.58);
+  color: var(--text-dim);
 }
 
 .trace-count-total {
-  color: rgba(39, 29, 25, 0.36);
+  color: var(--text-dim);
 }
 </style>

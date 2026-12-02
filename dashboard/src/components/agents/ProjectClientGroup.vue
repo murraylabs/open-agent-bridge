@@ -117,7 +117,7 @@ function onSelectClient(client: RegistryAgent): void {
 .project-group {
   border-radius: 16px;
   border: 1px solid rgba(196, 161, 255, 0.18);
-  background: linear-gradient(160deg, rgba(30, 23, 20, 0.95), rgba(24, 18, 15, 0.98));
+  background: var(--surface-1);
   color: var(--text);
   overflow: hidden;
   transition: border-color 0.18s ease;
@@ -155,7 +155,7 @@ function onSelectClient(client: RegistryAgent): void {
 .group-name {
   flex: 1;
   min-width: 0;
-  font-size: 0.96rem;
+  font-size: 13px;
   font-weight: 700;
   color: var(--text-mid);
   white-space: nowrap;
@@ -171,7 +171,7 @@ function onSelectClient(client: RegistryAgent): void {
 }
 
 .chip--nano {
-  font-size: 0.62rem;
+  font-size: 12px;
   min-height: 20px;
   padding: 0 7px;
   border-radius: 999px;
@@ -179,13 +179,13 @@ function onSelectClient(client: RegistryAgent): void {
 
 .group-count {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 12px;
   color: var(--text-dim);
   flex-shrink: 0;
 }
 
 .group-toggle {
-  font-size: 0.85rem;
+  font-size: 13px;
   color: var(--text-dim);
   width: 16px;
   text-align: center;
@@ -216,7 +216,7 @@ function onSelectClient(client: RegistryAgent): void {
 }
 
 .group-client-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
   color: var(--text);
   border-color: rgba(255, 255, 255, 0.06);
 }
@@ -237,7 +237,7 @@ function onSelectClient(client: RegistryAgent): void {
 .client-label {
   flex: 1;
   min-width: 0;
-  font-size: 0.84rem;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -246,14 +246,14 @@ function onSelectClient(client: RegistryAgent): void {
 
 .client-version {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 12px;
   color: var(--text-ghost);
   flex-shrink: 0;
 }
 
 .client-time {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 12px;
   color: var(--text-ghost);
   flex-shrink: 0;
 }
@@ -268,7 +268,7 @@ function onSelectClient(client: RegistryAgent): void {
 
 .group-path {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 12px;
   color: var(--text-ghost);
   white-space: nowrap;
   overflow: hidden;
@@ -277,7 +277,7 @@ function onSelectClient(client: RegistryAgent): void {
 }
 
 .group-selected-hint {
-  font-size: 0.7rem;
+  font-size: 12px;
   color: var(--violet);
   flex-shrink: 0;
   white-space: nowrap;
