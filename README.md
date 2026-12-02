@@ -1389,7 +1389,7 @@ Test coverage includes: injection prompt contract (`injection-prompt.test.ts`), 
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for how to report a bug, set up the repo, run the same checks as CI, and open a pull request against `production`.
+Bug reports, ideas and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for how to report a bug, set up the repo, run the same checks as CI, and open a pull request against `main`.
 
 ---
 
