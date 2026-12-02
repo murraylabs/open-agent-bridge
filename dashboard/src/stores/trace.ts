@@ -36,7 +36,9 @@ export const useTraceStore = defineStore("trace", () => {
     if (msg.type === "task.update") {
       addEvent({
         id: randomUUID(),
-        timestamp: msg.data.timestamp,
+        timestamp: [msg.data.timestamp, msg.timestamp].find(
+          value => typeof value === "string" && Number.isFinite(Date.parse(value)),
+        ) ?? new Date().toISOString(),
         agentId: msg.data.agentId,
         agentName: msg.data.agentName,
         taskId: msg.data.taskId,

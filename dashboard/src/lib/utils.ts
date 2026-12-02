@@ -6,6 +6,7 @@ export function randomUUID(): string {
 
 export function formatTimestamp(iso: string): string {
   const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "—";
   return d.toTimeString().slice(0, 8) + "." + String(d.getMilliseconds()).padStart(3, "0");
 }
 
