@@ -15,16 +15,16 @@ defineProps<{ skill: AgentSkill; active?: boolean }>();
   align-items: center;
   padding: 6px 10px;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: 12px;
   font-weight: 700;
-  border: 1px solid rgba(255, 236, 219, 0.12);
+  border: 1px solid var(--border-dim);
   color: var(--text-mid);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--surface-2);
   cursor: default;
   transition: border-color 0.12s, color 0.12s;
 }
 .skill-badge:hover {
-  border-color: rgba(255, 236, 219, 0.24);
+  border-color: var(--border-dim);
   color: var(--text);
 }
 .skill-active {

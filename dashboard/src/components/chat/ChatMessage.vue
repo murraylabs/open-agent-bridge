@@ -99,7 +99,7 @@ const deliveryChipClass = computed(() => {
 }
 
 .system-card__title {
-  color: #8b5a00;
+  color: var(--amber);
 }
 
 .system-card__copy {

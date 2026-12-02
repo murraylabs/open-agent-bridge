@@ -98,7 +98,7 @@ watch(() => store.events.length, async () => {
 
 .group-toggle {
   display: flex;
-  border: 1px solid rgba(221, 186, 154, 0.2);
+  border: 1px solid var(--border-dim);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -106,7 +106,7 @@ watch(() => store.events.length, async () => {
 .group-pill {
   padding: 3px 10px;
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   color: var(--text-dim);
   background: transparent;
   border: none;
@@ -116,25 +116,25 @@ watch(() => store.events.length, async () => {
 }
 
 .group-pill:hover {
-  background: rgba(221, 186, 154, 0.08);
+  background: var(--border-dim);
   color: var(--text);
 }
 
 .group-pill--active {
-  background: rgba(221, 186, 154, 0.14);
+  background: var(--border-dim);
   color: var(--text);
 }
 
 .trace-group-header {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   color: var(--text-dim);
   padding: 6px 14px 4px;
-  background: rgba(32, 24, 20, 0.85);
+  background: var(--surface-2);
   position: sticky;
   top: 0;
   z-index: 2;
   letter-spacing: 0.06em;
-  border-bottom: 1px solid rgba(221, 186, 154, 0.08);
+  border-bottom: 1px solid var(--border-dim);
 }
 </style>

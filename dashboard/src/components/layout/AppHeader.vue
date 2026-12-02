@@ -137,7 +137,7 @@ onUnmounted(() => {
 
 .registry-url {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 12px;
   color: var(--text-mid);
   max-width: 140px;
   overflow: hidden;
@@ -146,7 +146,7 @@ onUnmounted(() => {
 }
 
 .registry-status-label {
-  font-size: 0.78rem;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-dim);
 }
@@ -161,7 +161,7 @@ onUnmounted(() => {
   background: var(--red);
   color: #fff;
   font-family: var(--font-mono);
-  font-size: 0.6rem;
+  font-size: 12px;
   border-radius: 999px;
   margin-left: 4px;
   font-weight: 700;

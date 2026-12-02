@@ -293,7 +293,7 @@ onUnmounted(() => {
 .btn-ghost--sm {
   min-height: 32px;
   padding: 0 10px;
-  font-size: 0.82rem;
+  font-size: 12px;
 }
 
 .history-state {
@@ -302,7 +302,7 @@ onUnmounted(() => {
   gap: 10px;
   padding: 20px 22px;
   color: var(--text-dim);
-  font-size: 0.88rem;
+  font-size: 13px;
 }
 
 .history-spinner {
@@ -310,7 +310,7 @@ onUnmounted(() => {
   height: 14px;
   border-radius: 999px;
   border: 2px solid rgba(39, 29, 25, 0.15);
-  border-top-color: rgba(39, 29, 25, 0.5);
+  border-top-color: var(--text-dim);
   animation: spin 0.8s linear infinite;
   flex-shrink: 0;
 }
@@ -320,8 +320,8 @@ onUnmounted(() => {
 }
 
 .history-hint {
-  font-size: 0.84rem;
-  color: rgba(39, 29, 25, 0.5);
+  font-size: 13px;
+  color: var(--text-dim);
 }
 
 .history-list {
@@ -336,13 +336,13 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.74rem;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgba(39, 29, 25, 0.45);
+  color: var(--text-dim);
   padding: 0 4px 8px;
-  border-bottom: 1px solid rgba(72, 55, 46, 0.1);
+  border-bottom: 1px solid var(--border-dim);
 }
 
 .history-count {
@@ -352,8 +352,8 @@ onUnmounted(() => {
 .history-conv-card {
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid rgba(72, 55, 46, 0.1);
-  background: rgba(255, 249, 242, 0.6);
+  border: 1px solid var(--border-dim);
+  background: var(--surface-2);
   transition: all 0.15s ease;
 }
 
@@ -366,7 +366,7 @@ onUnmounted(() => {
 
 .history-conv-from {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-ink);
   flex: 1;
@@ -378,15 +378,15 @@ onUnmounted(() => {
 
 .history-conv-time {
   font-family: var(--font-mono);
-  font-size: 0.6rem;
-  color: rgba(39, 29, 25, 0.4);
+  font-size: 12px;
+  color: var(--text-dim);
   flex-shrink: 0;
 }
 
 .history-conv-preview {
   margin: 0;
-  font-size: 0.8rem;
-  color: rgba(39, 29, 25, 0.58);
+  font-size: 12px;
+  color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -394,14 +394,14 @@ onUnmounted(() => {
 }
 
 .chip--nano {
-  font-size: 0.62rem;
+  font-size: 12px;
   min-height: 20px;
   padding: 0 7px;
 }
 
 .error-banner {
   padding: 10px 16px;
-  font-size: 0.84rem;
+  font-size: 13px;
   color: var(--red);
   background: rgba(255, 140, 124, 0.06);
   border-top: 1px solid rgba(255, 140, 124, 0.14);
@@ -413,7 +413,7 @@ onUnmounted(() => {
 }
 
 .sig-select--xs {
-  font-size: 0.72rem;
+  font-size: 12px;
   padding: 2px 20px 2px 7px;
   min-height: 28px;
 }

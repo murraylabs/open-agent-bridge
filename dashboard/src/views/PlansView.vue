@@ -395,7 +395,7 @@ function cancelRun() {
 }
 
 .plan-list-item__name {
-  font-size: 0.88rem;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -405,8 +405,8 @@ function cancelRun() {
 
 .plan-list-item__meta {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
-  color: rgba(255, 247, 237, 0.4);
+  font-size: 12px;
+  color: var(--text-dim);
   margin-top: 6px;
 }
 
@@ -419,7 +419,7 @@ function cancelRun() {
   background: none;
   border: none;
   color: var(--text);
-  font-size: 1rem;
+  font-size: 13px;
   font-weight: 600;
   padding: 0;
   width: 100%;
@@ -452,14 +452,14 @@ function cancelRun() {
 
 .run-status-label {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 12px;
   color: var(--violet);
   font-weight: 600;
 }
 
 .run-status-steps {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 12px;
   color: var(--text-dim);
 }
 
@@ -476,7 +476,7 @@ function cancelRun() {
 }
 
 .step-card {
-  background: rgba(35, 27, 22, 0.7);
+  background: var(--surface-2);
   border: 1px solid var(--border-dim);
   border-radius: 10px;
   padding: 12px 14px;
@@ -505,7 +505,7 @@ function cancelRun() {
 
 .step-index {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   color: var(--text-ghost);
   width: 16px;
   text-align: center;
@@ -517,7 +517,7 @@ function cancelRun() {
   background: none;
   border: none;
   color: var(--text);
-  font-size: 0.85rem;
+  font-size: 13px;
   font-weight: 500;
   padding: 0;
   outline: none;
@@ -541,7 +541,7 @@ function cancelRun() {
   color: var(--text-dim);
   padding: 2px 5px;
   border-radius: 4px;
-  font-size: 0.65rem;
+  font-size: 12px;
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s;
 }
@@ -577,7 +577,7 @@ function cancelRun() {
 
 .step-field-label {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   color: var(--text-ghost);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -587,13 +587,13 @@ function cancelRun() {
   width: 100%;
   min-height: 58px;
   resize: vertical;
-  background: rgba(20, 15, 12, 0.5);
+  background: var(--surface-2);
   border: 1px solid var(--border-dim);
   border-radius: 6px;
   color: var(--text);
   padding: 6px 8px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 12px;
   line-height: 1.5;
   transition: border-color 0.15s;
 }
@@ -612,13 +612,13 @@ function cancelRun() {
 
 .step-conv-link {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 12px;
   color: var(--text-dim);
 }
 
 .step-response-preview {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: 12px;
   color: var(--text-dim);
   white-space: pre-wrap;
   word-break: break-word;
@@ -634,7 +634,7 @@ function cancelRun() {
 
 .step-error {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 12px;
   color: var(--red);
 }
 
@@ -645,7 +645,7 @@ function cancelRun() {
   border-radius: 10px;
   color: var(--text-dim);
   padding: 10px 16px;
-  font-size: 0.82rem;
+  font-size: 12px;
   cursor: pointer;
   text-align: center;
   transition: border-color 0.15s, color 0.15s;
@@ -668,7 +668,7 @@ function cancelRun() {
   border: none;
   border-radius: 8px;
   padding: 6px 14px;
-  font-size: 0.82rem;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: opacity 0.15s;
@@ -684,12 +684,12 @@ function cancelRun() {
 }
 
 .btn-xs {
-  font-size: 0.65rem;
+  font-size: 12px;
   padding: 2px 7px;
 }
 
 .sig-select--sm {
-  font-size: 0.78rem;
+  font-size: 12px;
   padding: 3px 24px 3px 8px;
 }
 
