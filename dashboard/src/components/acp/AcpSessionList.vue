@@ -9,7 +9,9 @@
     <p v-if="registry.status !== 'connected'" class="acp-note" role="status"><span aria-hidden="true">○</span> {{ registry.status === 'connecting' ? 'Connecting to live events…' : 'Live events disconnected' }}</p>
     <p v-if="store.error" class="acp-note" role="status">{{ store.error }}</p>
     <p v-else-if="!store.sessions.length" class="acp-note">Tasks delegated by your master agent will appear here.</p>
-    <p v-if="store.sessions.length && !store.observed.every(Boolean)" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> not fully observed by this page (unknown)</p>
+    <p v-if="store.activityStatus === 'unavailable' && store.sessions.length" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> activity history unavailable on this gateway (unknown)</p>
+    <p v-else-if="store.activityStatus === 'stale' && store.sessions.length" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> activity history stale — {{ store.activityError }} (unknown)</p>
+    <p v-else-if="store.sessions.length && (!store.observed.every(Boolean) || store.activityTruncated)" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> not covered by gateway history (unknown)<template v-if="store.activityTruncated"> · {{ store.omittedSessions }} older omitted</template></p>
     <AcpSessionCard v-for="session in current" :key="session.id" :session="session" />
     <details v-if="stopped.length" class="acp-stopped">
       <summary>Stopped ({{ stopped.length }})</summary>

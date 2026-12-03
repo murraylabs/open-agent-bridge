@@ -32,8 +32,8 @@
             <span class="event-log-toggle" aria-hidden="true">▸</span>
           </summary>
           <div class="acp-event-details">
-            <span class="acp-meta">{{ row.events[0].kind }}{{ row.events[0].runId ? ` · run ${row.events[0].runId}` : '' }}{{ row.events.length > 1 ? ` · ${row.events.length} updates` : '' }}</span>
-            <template v-for="(event, index) in row.events" :key="index">
+            <span class="acp-meta">{{ row.events[0].kind }}{{ row.tool?.kind ? ` (${row.tool.kind})` : '' }}{{ row.events[0].runId ? ` · run ${row.events[0].runId}` : '' }}{{ row.events.length > 1 ? ` · ${row.events.length} updates` : '' }}{{ row.tool?.durationMs !== undefined ? ` · gateway-observed ${formatDuration(row.tool.durationMs)}` : '' }}</span>
+            <template v-for="(event, index) in row.events" :key="event.eventId ?? index">
               <div v-if="row.events.length > 1" class="acp-meta acp-update-time">{{ formatTimestamp(new Date(event.at).toISOString()) }}</div>
               <pre>{{ event.text }}</pre>
             </template>
@@ -52,7 +52,7 @@
           <AcpMarkdown v-if="run.response" class="acp-response" :source="run.response" />
           <p v-else class="acp-response">{{ run.state === 'running' ? 'Waiting for agent output…' : 'No text response.' }}</p>
           <p v-if="run.error" class="acp-notice">{{ run.error }}</p>
-          <span class="acp-meta">Run {{ run.id.slice(0,8) }}{{ run.stopReason ? ` · ${run.stopReason}` : '' }}</span>
+          <span class="acp-meta">Run {{ run.id.slice(0,8) }}{{ run.stopReason ? ` · ${run.stopReason}` : '' }}{{ run.stopReason && ['max_tokens','max_turn_requests','refusal'].includes(run.stopReason) ? ' (did not finish normally)' : '' }}{{ run.result?.timing.durationMs !== null && run.result?.timing.durationMs !== undefined ? ` · ${formatDuration(run.result.timing.durationMs)}${run.result.timing.source === 'approximate_updatedAt' ? ' (approx)' : ''}` : '' }}</span>
         </article>
         <p class="acp-meta">Follow-up tasks are sent by your master agent using this session ID.</p>
       </template>
@@ -62,7 +62,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { formatTimestamp } from "@/lib/utils";
-import { logRows, modelName } from "@/lib/acp-activity";
+import { formatDuration, logRows, modelName } from "@/lib/acp-activity";
 import AcpMarkdown from "./AcpMarkdown.vue";
 import AcpStatus from "./AcpStatus.vue";
 import {useAcpStore} from "@/stores/acp";

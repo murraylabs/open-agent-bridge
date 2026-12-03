@@ -76,7 +76,7 @@ export function registerAcpTools(
     "acp_session",
     {
       description:
-        "Read an ACP session's tasks, responses, recent tool activity and pending permission. Does not start the agent.",
+        "Read an ACP session's tasks, responses, recent tool activity, pending permission, and each run's structured result envelope (including stopReason, timing, model, and unobserved fields). Does not start the agent.",
       inputSchema: { sessionId: z.string().uuid() },
     },
     async ({ sessionId }) => request(`/sessions/${sessionId}`),
@@ -85,7 +85,7 @@ export function registerAcpTools(
     "acp_wait",
     {
       description:
-        "Wait up to 25 seconds for an ACP task, or return early when it needs permission. A running result is not a failure: call again. Returns the accumulated response and session state.",
+        "Wait up to 25 seconds for an ACP task, or return early when it needs permission. A running result is not a failure: call again. Returns the accumulated response, session state, and run.result envelope (check stopReason: completed with max_tokens, max_turn_requests, or refusal did not finish normally; files/tests/artifacts/questions are unobserved).",
       inputSchema: {
         runId: z.string().uuid(),
         waitMs: z.number().int().min(0).max(25000).optional(),

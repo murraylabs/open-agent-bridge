@@ -333,3 +333,277 @@ it("rejects a config response that does not confirm the requested model", async 
   expect((await h.manager.wait(first.run.id, "global", 2000)).run.error).toMatch(/did not confirm/);
   expect(h.calls).not.toContain("session/prompt");
 });
+
+it("merges tool snapshots per run+toolCallId, handles reuse/interleaving/unknown status, and preserves text", async () => {
+  const emitted: { kind: string; text: string; activity?: any }[] = [];
+  const store = new AcpStore(":memory:");
+  let cb!: AcpCallbacks;
+  const manager = new AcpManager(
+    store,
+    (_s, kind, text, _run, activity) => emitted.push({ kind, text, activity }),
+    (_p, _c, callbacks) => {
+      cb = callbacks;
+      return {
+        call: async (method) => {
+          if (method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+          if (method === "session/new") return { sessionId: "native-123" };
+          if (method === "session/prompt") {
+            // Update before any tool_call creates entry; unknown status mapped explicitly.
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call_update", toolCallId: "call_orphan", status: "weird_state" } });
+            // Titled call followed by titleless update retains title, and interleaved second tool stays separate.
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_a", title: "Read file", kind: "read", status: "in_progress", rawInput: { secret: "xyz" } } });
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_b", title: "Write file", kind: "edit", status: "in_progress" } });
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call_update", toolCallId: "call_a", status: "completed", rawOutput: "secret-out" } });
+            // Out-of-order nonterminal update after terminal preserves terminal status and timing.
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call_update", toolCallId: "call_a", status: "in_progress" } });
+            // Reuse same toolCallId after terminal within same run starts a new instanceKey.
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_a", title: "Second read", status: "completed" } });
+            return { stopReason: "end_turn" };
+          }
+          throw new Error(method);
+        },
+        notify: () => {},
+        close: () => {},
+      };
+    },
+  );
+  managers.push(manager);
+  const { session, run } = manager.delegate(task);
+  await manager.wait(run.id, "global", 2000);
+
+  const tools = manager.detail(session.id).activity.filter((a) => a.kind === "tool");
+  expect(tools).toHaveLength(6);
+  expect(tools[0].tool?.status).toBe("unknown");
+  expect(tools[0].text).toBe("call_orphan · weird_state");
+  expect(tools[3].tool?.title).toBe("Read file");
+  expect(tools[3].tool?.status).toBe("completed");
+  expect(tools[3].tool?.updates).toBe(2);
+  expect(tools[3].text).toBe("call_a · completed");
+  expect(tools[4].tool?.status).toBe("completed");
+  expect(tools[4].tool?.durationMs).toBeTypeOf("number");
+  expect(tools[3].tool?.instanceKey).not.toBe(tools[5].tool?.instanceKey);
+  expect(tools[5].tool?.title).toBe("Second read");
+  expect((tools[3].tool as any).rawInput).toBeUndefined();
+  expect((tools[3].tool as any).raw).toBeUndefined();
+
+  const emittedTool = emitted.find((e) => e.kind === "tool" && e.activity?.tool?.toolCallId === "call_a");
+  expect(emittedTool?.activity?.eventId).toBeTypeOf("number");
+  expect(emittedTool?.activity?.at).toBe(tools[1].at);
+});
+
+it("evicts oldest terminal tool snapshot when exceeding 256 per run", async () => {
+  const h = harness({
+    prompt: async (cb) => {
+      for (let i = 0; i < 260; i++) {
+        cb.update({
+          sessionId: "native-123",
+          update: { sessionUpdate: "tool_call", toolCallId: `call_${i}`, title: `T${i}`, status: "completed" },
+        });
+      }
+      cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_0", status: "in_progress" } });
+      return { stopReason: "end_turn" };
+    },
+  });
+  const a = h.manager.delegate(task);
+  await h.manager.wait(a.run.id, "global", 2000);
+  const tools = h.manager.detail(a.session.id).activity.filter((e) => e.kind === "tool");
+  const last = tools[tools.length - 1];
+  // call_0 was evicted when 260 entries were added, so re-adding it starts a fresh entry without old title.
+  expect(last.tool?.title).toBeUndefined();
+  expect(last.tool?.updates).toBe(1);
+});
+
+it("persists activity buckets across restarts, prunes old buckets, exposes coverage gaps, and caps at 100 sessions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "acp-bucket-test-"));
+  paths.push(dir);
+  const file = join(dir, "buckets.sqlite");
+  const baseTime = 1_700_000_000_000;
+  vi.useFakeTimers({ now: baseTime, shouldAdvanceTime: true });
+  try {
+    const store1 = new AcpStore(file);
+    const h1 = harness({ store: store1 });
+    const a = h1.manager.delegate(task, "alpha");
+    await h1.manager.wait(a.run.id, "alpha", 2000);
+    // Exact 5 events: task, session, running, output, completed.
+    expect(
+      h1.manager.activity("alpha").sessions[a.session.id].reduce((sum, [, c]) => sum + c, 0),
+    ).toBe(5);
+    h1.manager.stop(a.session.id, "alpha");
+
+    const snap1 = h1.manager.activity("alpha");
+    const total1 = snap1.sessions[a.session.id].reduce((sum, [, c]) => sum + c, 0);
+    expect(total1).toBe(6); // + stopped
+    expect(snap1.coverage.length).toBeGreaterThanOrEqual(1);
+    await h1.manager.close();
+
+    // Simulate a 20ms gap before restart
+    vi.setSystemTime(Date.now() + 20);
+    const store2 = new AcpStore(file);
+    const h2 = harness({ store: store2 });
+    const snap2 = h2.manager.activity("alpha");
+    const total2 = snap2.sessions[a.session.id].reduce((sum, [, c]) => sum + c, 0);
+    expect(total2).toBe(total1);
+    expect(snap2.coverage.length).toBeGreaterThanOrEqual(2);
+    expect(h2.manager.activity("beta").sessions[a.session.id]).toBeUndefined();
+
+    // Advance past 900s retention and verify idle pruning via heartbeat/snapshot without new events.
+    vi.setSystemTime(baseTime + 905_000);
+    const aged = h2.manager.activity("alpha");
+    expect(aged.sessions[a.session.id]).toEqual([]);
+
+    // Cap at 100 sessions
+    for (let i = 0; i < 105; i++) {
+      store2.saveSession({
+        id: `extra-${i}`,
+        provider: "claude",
+        cwd: tmpdir(),
+        identity: "cap-id",
+        title: `S${i}`,
+        resumable: false,
+        state: "idle",
+        createdAt: 1000 + i,
+        updatedAt: 1000 + i,
+      });
+    }
+    const capped = h2.manager.activity("cap-id");
+    expect(capped.truncated).toBe(true);
+    expect(capped.totalSessions).toBe(105);
+    expect(capped.includedSessions).toBe(100);
+    expect(capped.omittedSessions).toBe(5);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("computes versioned run.result envelope across lifecycle states and legacy rows", async () => {
+  const h = harness({
+    prompt: async () => ({ stopReason: "max_tokens" }),
+  });
+  const a = h.manager.delegate(task);
+  const waited = await h.manager.wait(a.run.id, "global", 2000);
+  expect(waited.run.result).toMatchObject({
+    schemaVersion: 1,
+    outcome: "completed",
+    terminal: true,
+    awaitingPermission: false,
+    stopReason: "max_tokens",
+    response: { field: "run.response", source: "acp_agent_message_chunks", chars: 0 },
+    timing: { source: "recorded" },
+    files: null,
+    tests: null,
+    artifacts: null,
+    questions: null,
+    unobserved: ["files", "tests", "artifacts", "questions"],
+  });
+  expect(waited.run.result?.timing.startedAt).toBeTypeOf("number");
+  expect(waited.run.result?.timing.endedAt).toBeTypeOf("number");
+
+  // Legacy run without startedAt/endedAt and interrupted run with startedAt
+  const dir = mkdtempSync(join(tmpdir(), "acp-envelope-test-"));
+  paths.push(dir);
+  const file = join(dir, "env.sqlite");
+  const store = new AcpStore(file);
+  store.saveSession({
+    id: "s-env",
+    provider: "claude",
+    cwd: tmpdir(),
+    identity: "global",
+    title: "env",
+    resumable: true,
+    state: "running",
+    createdAt: 100,
+    updatedAt: 200,
+    activeRunId: "r-int",
+  });
+  store.saveRun({
+    id: "r-legacy",
+    sessionId: "s-env",
+    requestId: "req-1",
+    prompt: "old",
+    response: "done",
+    state: "completed",
+    createdAt: 100,
+    updatedAt: 500,
+    stopReason: "end_turn",
+  }, "global");
+  store.saveRun({
+    id: "r-int",
+    sessionId: "s-env",
+    requestId: "req-2",
+    prompt: "wip",
+    response: "",
+    state: "running",
+    createdAt: 600,
+    updatedAt: 700,
+    startedAt: 610,
+  }, "global");
+  store.close();
+
+  const h2 = harness({ store: new AcpStore(file) });
+  const detail = h2.manager.detail("s-env");
+  const legacy = detail.runs.find((r) => r.id === "r-legacy")!;
+  const interrupted = detail.runs.find((r) => r.id === "r-int")!;
+  expect(legacy.result?.timing).toMatchObject({
+    createdAt: 100,
+    startedAt: null,
+    endedAt: 500,
+    durationMs: 400,
+    source: "approximate_updatedAt",
+  });
+  expect(interrupted.result?.outcome).toBe("interrupted");
+  expect(interrupted.result?.timing.source).toBe("approximate_updatedAt");
+});
+
+it("computes run.result envelope for running, awaiting_permission, cancelled, and failed states", async () => {
+  const hPerm = harness({
+    prompt: async (cb) => {
+      await cb.permission({
+        sessionId: "native-123",
+        toolCall: { title: "Edit file", kind: "edit" },
+        options: [{ optionId: "yes", kind: "allow_once", name: "Allow" }],
+      });
+      return new Promise(() => {});
+    },
+  });
+  const p = hPerm.manager.delegate(task);
+  const permWait = await hPerm.manager.wait(p.run.id, "global", 2000);
+  expect(permWait.run.result).toMatchObject({
+    outcome: "running",
+    terminal: false,
+    awaitingPermission: true,
+    timing: { endedAt: null, durationMs: null },
+  });
+  hPerm.manager.resolvePermission(p.session.id, permWait.session.permission!.id, true, "global");
+  const runningWait = await hPerm.manager.wait(p.run.id, "global", 50);
+  expect(runningWait.run.result).toMatchObject({
+    outcome: "running",
+    terminal: false,
+    awaitingPermission: false,
+    timing: { endedAt: null, durationMs: null, source: "recorded" },
+  });
+  hPerm.manager.stop(p.session.id, "global");
+  const cancelledWait = await hPerm.manager.wait(p.run.id, "global", 2000);
+  expect(cancelledWait.run.result).toMatchObject({
+    outcome: "cancelled",
+    terminal: true,
+    awaitingPermission: false,
+    timing: { source: "recorded" },
+  });
+  expect(cancelledWait.run.result?.timing.endedAt).toBeTypeOf("number");
+
+  const hFail = harness({
+    prompt: async () => {
+      throw new Error("boom");
+    },
+  });
+  const f = hFail.manager.delegate(task);
+  const failedWait = await hFail.manager.wait(f.run.id, "global", 2000);
+  expect(failedWait.run.result).toMatchObject({
+    outcome: "failed",
+    terminal: true,
+    awaitingPermission: false,
+    error: "boom",
+    timing: { source: "recorded" },
+  });
+  expect(failedWait.run.result?.timing.endedAt).toBeTypeOf("number");
+});
