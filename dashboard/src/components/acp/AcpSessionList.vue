@@ -1,40 +1,48 @@
 <template>
-  <section class="acp-sessions">
-    <div class="section-label-row"><span class="section-label section-label--accent">ACP Subagents</span><span class="section-count">{{ store.sessions.length }}</span></div>
-    <p v-if="registry.status !== 'connected'" class="acp-note acp-connection" role="status" title="Activity graphs and latest actions update only while the gateway event stream is connected."><span aria-hidden="true">○</span> {{ registry.status === 'connecting' ? 'Connecting to live events…' : 'Live events disconnected' }}</p>
+  <section class="acp-sessions" aria-label="ACP subagents">
+    <div class="acp-toolbar">
+      <span class="section-label section-label--accent">Subagents</span>
+      <div class="acp-ranges" role="group" aria-label="Activity time range">
+        <button v-for="minutes in RANGES" :key="minutes" type="button" :aria-pressed="store.range === minutes" @click="store.setRange(minutes)">{{ minutes }}m</button>
+      </div>
+    </div>
+    <p v-if="registry.status !== 'connected'" class="acp-note" role="status"><span aria-hidden="true">○</span> {{ registry.status === 'connecting' ? 'Connecting to live events…' : 'Live events disconnected' }}</p>
     <p v-if="store.error" class="acp-note" role="status">{{ store.error }}</p>
     <p v-else-if="!store.sessions.length" class="acp-note">Tasks delegated by your master agent will appear here.</p>
-    <button v-for="session in store.sessions" :key="session.id" class="acp-session" :class="{ selected: store.selectedId === session.id }" @click="store.select(session.id)">
-      <span class="acp-session-top"><strong>{{ session.provider }}</strong><AcpStatus :state="session.state" :live="registry.status === 'connected' && !store.error" /></span>
-      <span class="acp-title">{{ session.title }}</span>
-      <span class="acp-activity">
-        <AcpSparkline :bars="store.bars(session.id)" />
-        <span v-if="store.latest(session.id)" class="acp-latest" :title="`${new Date(store.latest(session.id)!.at).toLocaleTimeString()} · ${store.latest(session.id)!.label}`">{{ store.latest(session.id)!.label }}</span>
-      </span>
-      <span v-if="session.modelId" class="acp-path" :title="session.modelId">Model: {{ modelName(session) }}</span>
-      <span class="acp-path" :title="session.cwd">{{ session.cwd }}</span>
-      <span class="acp-id">{{ session.id.slice(0,8) }} · {{ session.identity }}{{ session.resumable ? ' · resumable' : '' }}</span>
-    </button>
+    <p v-if="store.sessions.length && !store.observed.every(Boolean)" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> not observed by this page (unknown)</p>
+    <AcpSessionCard v-for="session in current" :key="session.id" :session="session" :live="live" />
+    <details v-if="stopped.length" class="acp-stopped">
+      <summary>Stopped ({{ stopped.length }})</summary>
+      <AcpSessionCard v-for="session in stopped" :key="session.id" :session="session" :live="live" />
+    </details>
   </section>
 </template>
 <script setup lang="ts">
-import {useAcpStore} from "@/stores/acp";
-import {useRegistryStore} from "@/stores/registry";
-import AcpSparkline from "./AcpSparkline.vue";
-import AcpStatus from "./AcpStatus.vue";
-import {modelName} from "@/lib/acp-activity";
-const store=useAcpStore();
-const registry=useRegistryStore();
+import { computed } from "vue";
+import type { AcpState } from "../../../../src/acp/types";
+import { RANGES } from "@/lib/acp-activity";
+import { useAcpStore } from "@/stores/acp";
+import { useRegistryStore } from "@/stores/registry";
+import AcpSessionCard from "./AcpSessionCard.vue";
+const store = useAcpStore();
+const registry = useRegistryStore();
+const live = computed(() => registry.status === "connected" && !store.error);
+const order: Record<AcpState, number> = { awaiting_permission: 0, running: 1, starting: 1, failed: 2, idle: 3, stopped: 4 };
+// Creation order within a group keeps cards from jumping on every event.
+const sorted = computed(() => [...store.sessions].sort((a, b) => order[a.state] - order[b.state] || b.createdAt - a.createdAt));
+const current = computed(() => sorted.value.filter(s => s.state !== "stopped"));
+const stopped = computed(() => sorted.value.filter(s => s.state === "stopped"));
 </script>
 <style scoped>
-.acp-sessions { padding: 12px; border-bottom: 1px solid var(--border-mid); max-height: 50vh; overflow-y:auto; }
-.acp-note {color:var(--text-dim);font-size:12px;line-height:1.5;}
-.acp-session { display:flex;flex-direction:column;gap:6px;width:100%;text-align:left;padding:10px;margin-top:8px;border:1px solid var(--border-mid);border-radius:4px;background:var(--surface-1);color:var(--text); }
-.acp-session:hover,.acp-session.selected {border-color:var(--blue);}
-.acp-session-top {display:flex;justify-content:space-between;gap:8px;font-size:12px;}
-.acp-session-top strong {color:var(--heading);font-size:13px;}
-.acp-title,.acp-path {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;}
-.acp-path,.acp-id {color:var(--text-dim);font-size:11px;}
-.acp-activity {display:flex;align-items:center;gap:8px;min-width:0;}
-.acp-latest {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--text-mid);}
+.acp-sessions { padding:10px 10px 12px; }
+.acp-toolbar { display:flex;align-items:center;justify-content:space-between;gap:8px; }
+.acp-ranges { display:flex;border:1px solid var(--border-mid);border-radius:3px;overflow:hidden; }
+.acp-ranges button { padding:2px 8px;border:0;background:transparent;color:var(--text-dim);font:11px var(--font-mono);cursor:pointer; }
+.acp-ranges button[aria-pressed="true"] { background:var(--surface-3);color:var(--text); }
+.acp-ranges button:focus-visible { outline-offset:-2px; }
+.acp-note { color:var(--text-dim);font-size:12px;line-height:1.5;margin:8px 0 0; }
+.acp-legend { display:flex;align-items:center;gap:6px;font-size:11px; }
+.acp-swatch { width:12px;height:9px;background:var(--surface-3); }
+.acp-stopped { margin-top:10px; }
+.acp-stopped > summary { cursor:pointer;color:var(--text-dim);font-size:12px;padding:4px 0; }
 </style>

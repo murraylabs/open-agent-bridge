@@ -6,6 +6,9 @@
         <span class="panel-sublabel">task state changes, channel traffic and tool activity in a single live timeline</span>
       </div>
       <div class="trace-header-actions">
+        <button type="button" class="btn-ghost" :aria-expanded="showFilters" aria-controls="trace-filters" @click="showFilters = !showFilters">
+          filters<template v-if="activeFilters"> ({{ activeFilters }})</template>
+        </button>
         <div class="group-toggle">
           <button
             class="group-pill"
@@ -24,9 +27,14 @@
       </div>
     </div>
 
-    <TraceFilters />
+    <div v-show="showFilters" id="trace-filters"><TraceFilters /></div>
 
-    <div v-if="filteredEvents.length === 0" class="empty-state">
+    <div v-if="filteredEvents.length === 0 && events.length > 0" class="empty-state">
+      <p class="empty-state__title">No events match the filters</p>
+      <button type="button" class="btn-ghost" @click="store.clearFilters()">clear filters</button>
+    </div>
+
+    <div v-else-if="filteredEvents.length === 0" class="empty-state">
       <div class="empty-state__icon">◎</div>
       <p class="empty-state__title">No events yet</p>
       <p class="empty-state__body">Once an agent connects, a task runs or a channel message moves through the bridge, the timeline will start filling in.</p>
@@ -64,6 +72,8 @@ const scrollEl = ref<HTMLElement | null>(null);
 const events = computed(() => store.events);
 const filteredEvents = computed(() => store.filteredEvents);
 const groupMode = ref<'flat' | 'grouped'>('flat');
+const showFilters = ref(false);
+const activeFilters = computed(() => Object.values(store.filters).filter(Boolean).length);
 
 const groupedEvents = computed(() => {
   const withConv = filteredEvents.value.filter((e) => e.conversationId);

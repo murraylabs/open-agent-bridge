@@ -8,8 +8,8 @@
       <span class="panel-count">{{ acp.sessions.length + clientList.length + skillAgentList.length }}</span>
     </div>
 
+    <div class="scrollable agent-column" :class="{ offline: store.status !== 'connected' }">
     <AcpSessionList />
-    <div class="section-frame panel-divider">
       <div v-if="acp.sessions.length === 0 && clientList.length === 0 && skillAgentList.length === 0" class="empty-state">
         <div class="empty-state__icon">
           <span>⬡</span>
@@ -20,12 +20,12 @@
         </div>
       </div>
 
-      <div v-else class="scrollable section-stack">
-        <section v-if="clientList.length > 0">
-          <div class="section-label-row">
+      <div v-else class="agent-sections">
+        <details v-if="clientList.length > 0" class="client-sessions" :open="clientsOpen" @toggle="rememberClients">
+          <summary>
             <span class="section-label section-label--accent">Client Sessions</span>
-            <span class="section-count">{{ clientList.length }} clients · {{ identityGroups.length }} namespaces</span>
-          </div>
+            <span class="section-count">{{ clientList.length }} · {{ identityGroups.length }} namespace{{ identityGroups.length === 1 ? '' : 's' }}</span>
+          </summary>
           <div v-for="ig in identityGroups" :key="ig.identity" class="identity-group">
             <div class="identity-header">
               <span class="chip chip-identity">⛬ {{ ig.identity }}</span>
@@ -41,7 +41,7 @@
               />
             </TransitionGroup>
           </div>
-        </section>
+        </details>
 
         <section v-if="skillAgentList.length > 0">
           <div class="section-label-row">
@@ -60,7 +60,7 @@
 <script setup lang="ts">
 import { useAcpStore } from "@/stores/acp";
 import AcpSessionList from "@/components/acp/AcpSessionList.vue";
-import { computed, TransitionGroup } from "vue";
+import { computed, ref, TransitionGroup } from "vue";
 import { useRegistryStore } from "@/stores/registry";
 import AgentCard from "./AgentCard.vue";
 import ProjectClientGroup from "./ProjectClientGroup.vue";
@@ -69,6 +69,15 @@ import type { RegistryAgent } from "@/types";
 const store = useRegistryStore();
 const acp = useAcpStore();
 const agentList = computed(() => store.agentList);
+const CLIENTS_KEY = "oab.dashboard.clients-open.v1";
+function savedClientsOpen() {
+  try { return localStorage.getItem(CLIENTS_KEY) === "1"; } catch { return false; }
+}
+const clientsOpen = ref(savedClientsOpen());
+function rememberClients(event: Event) {
+  clientsOpen.value = (event.target as HTMLDetailsElement).open;
+  try { localStorage.setItem(CLIENTS_KEY, clientsOpen.value ? "1" : "0"); } catch { /* Collapsing still works. */ }
+}
 // Filter out only the dashboard itself. Bridge sessions are deliverable clients
 // and should remain visible in the registry view.
 const clientList = computed(() =>
@@ -139,6 +148,11 @@ const identityGroups = computed<IdentityGroup[]>(() => {
   position: absolute;
   width: 100%;
 }
+.agent-column { flex: 1; }
+.agent-column.offline :deep([class*="pulse-"]) { animation: none; }
+.agent-sections { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-top: 1px solid var(--border-mid); }
+.client-sessions > summary { cursor: pointer; padding: 2px 0; }
+.client-sessions > summary > span { margin-right: 8px; }
 .identity-group {
   margin-bottom: 14px;
 }
