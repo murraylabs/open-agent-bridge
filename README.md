@@ -1150,9 +1150,23 @@ All paths share the same channel protocol (`ChannelMessage`, `ChannelAck`, `conv
 
 ## Dashboard
 
-The dashboard is a Vue 3 SPA served by the registry at `http://localhost:4999/dashboard`. It shows live agent status, channel conversations, and task events. Agents display an **identity badge** and are grouped by their identity namespace, so multi-ticket setups stay legible at a glance.
+The dashboard is a Vue 3 SPA served by the registry at `http://localhost:4999/dashboard`. It shows gateway-managed subagents, connected clients, channel conversations and task events. Client sessions are grouped by identity namespace and project.
 
-The interface uses a compact dark editor theme, system fonts, and a consistent 12–14px type scale.
+The interface uses a compact dark editor theme with restrained typography. Drag the dividers to resize the panes, or focus a divider and use the arrow keys. Pane widths are remembered.
+
+- **Agents:** task-first subagent cards show a status symbol, latest observed action and activity age. Permission requests and active work appear first; failed sessions remain visible. Stopped sessions and client connections can be expanded from collapsed groups.
+- **Trace:** selecting a subagent shows its event log, model and status. Workspace, session IDs and other metadata live under **Session details**. Expand a log row for its original details. **All activity** returns to the global trace, whose filters are behind a toggle.
+- **Task and response:** the selected subagent's task and reply history updates during work. Long task prompts collapse to a preview. Tasks and responses render Markdown, including lists, tables and code blocks; raw HTML is disabled, output is sanitised and images do not load automatically.
+
+Status symbols have text labels for assistive technology and explanatory tooltips: a filled triangle means running, an outlined triangle starting, a filled circle idle, a square stopped, an exclamation mark awaiting permission and a cross failed. Status indicators do not pulse or flash.
+
+### Activity charts
+
+Each active or idle subagent card has a full-width green event chart. The shared **1m / 5m / 15m** selector defaults to **5m** and remembers your choice. Charts count observed gateway events, not CPU usage, percentage complete or model throughput. Time is linear; bar height uses a fixed logarithmic scale, reaching full height at 64 events per bucket. Fixed clock-aligned buckets prevent historical events from regrouping every second. Bars update when data arrives or the time window advances, without decorative animation.
+
+Chart history is held in the browser for up to 15 minutes. Shaded periods were not fully observed, such as before opening the page or during a disconnected event stream; they do **not** mean zero activity. Reloading clears this browser history. Selecting a session can recover events from its persisted log, but streamed output chunks are not stored in that log. The chart therefore represents observed activity, not a complete historical record.
+
+Tool updates are grouped only when their text contains the same call ID. The gateway currently stores activity as text, so titled actions and unnamed updates cannot always be matched reliably; expand a row to inspect the original events.
 
 ### Gateway-managed ACP subagents
 
@@ -1177,7 +1191,7 @@ To select a model, first call `acp_models(provider="antigravity", cwd="/absolute
 
 Model selection uses ACP config options when available, otherwise legacy `session/set_model`. Unsupported or rejected selections fail before the task prompt is sent. Omitting `modelId` preserves the session's explicit selection (including after restoration), or uses the provider default for a new session. `acp_session` reports available/current models; each run records its model when reported by the provider. Retries must retain the original `modelId` as well as the task and request ID. Restart the gateway and reload the master's MCP connection after upgrading to expose the new tool and input.
 
-In the dashboard, select a card under **ACP Subagents** to see its persisted activity in Trace and its task/response history in Messages. Output updates during the run. The dashboard is an observer; the master agent owns task submission and permission decisions.
+In the dashboard, select a card under **Subagents** to see its persisted activity in the centre pane and its history under **Task and response**. Output updates during the run. The dashboard is an observer; the master agent owns task submission and permission decisions.
 
 Session IDs, native provider IDs, tasks and replies are stored in `~/.open-agent-bridge/acp.sqlite`. The last 500 activity entries per session are retained. Up to eight ACP processes stay open; idle processes are released after 15 minutes. Returning to a released session uses ACP `session/load` if the provider supports it. Unsupported resumption fails explicitly rather than silently starting a context-free replacement. After a gateway restart, unfinished tasks are marked **interrupted**, never automatically replayed; inspect their effects before retrying.
 
