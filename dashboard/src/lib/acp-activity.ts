@@ -17,7 +17,6 @@ export interface SessionActivity {
   prunedSecond: number;
   lastAt?: number;
   latest?: { at: number; label: string };
-  flashAt?: number;
 }
 export const emptyActivity = (): SessionActivity => ({ counts: {}, records: new Map(), recordCount: 0, floor: 0, prunedSecond: 0 });
 
@@ -96,27 +95,43 @@ export function addActivity(
   target.counts[second] = (target.counts[second] ?? 0) + 1;
 }
 
+/**
+ * Bars sit on absolute clock boundaries, so an event never moves between bars as time passes.
+ * The last bar is the one still in progress.
+ */
+function barStarts(now: number, minutes: RangeMinutes) {
+  const width = minutes * 60_000 / BAR_COUNT;
+  const first = (Math.floor(now / width) - BAR_COUNT + 1) * width;
+  return { width, first };
+}
+
 /** Event counts per equal-width time bar, oldest first. */
 export function activityBars(activity: SessionActivity | undefined, now: number, minutes: RangeMinutes): number[] {
-  const window = minutes * 60_000;
+  const { width, first } = barStarts(now, minutes);
   const bars = new Array<number>(BAR_COUNT).fill(0);
   for (const [second, count] of Object.entries(activity?.counts ?? {})) {
-    const age = Math.max(0, now - Number(second) * 1000);
-    if (age < window) bars[BAR_COUNT - 1 - Math.floor(age / (window / BAR_COUNT))] += count;
+    const index = Math.floor((Number(second) * 1000 - first) / width);
+    if (index >= 0 && index < BAR_COUNT) bars[index] += count;
   }
   return bars;
+}
+
+/** A fixed logarithmic scale: new or expiring peaks never resize other bars. */
+export function barHeight(count: number, max: number): number {
+  if (!count) return 1;
+  return Math.round(4 + (max - 4) * Math.min(1, Math.log2(count) / 6));
 }
 
 /** A period during which the event stream was connected; no end means still connected. */
 export interface ObservedSpan { start: number; end?: number }
 
-/** Whether each bar's whole period was observed. Unobserved is unknown, not idle. */
+/** Whether each bar was observed for its whole period so far. Unobserved is unknown, not idle. */
 export function observedBars(spans: ObservedSpan[], now: number, minutes: RangeMinutes): boolean[] {
-  const width = minutes * 60_000 / BAR_COUNT;
+  const { width, first } = barStarts(now, minutes);
   return Array.from({ length: BAR_COUNT }, (_, index) => {
-    const end = now - (BAR_COUNT - 1 - index) * width;
-    // The newest bar tolerates a connection younger than the bar itself by up to one clock tick.
-    return spans.some(span => span.start <= end - width + 1000 && (span.end ?? now) >= end);
+    const start = first + index * width;
+    const end = Math.min(start + width, now);
+    return spans.some(span => span.start <= start && (span.end ?? now) >= end);
   });
 }
 

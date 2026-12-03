@@ -4,7 +4,7 @@
       <div v-if="mode === 'trace'" class="panel-heading acp-heading">
         <span class="panel-label acp-ellipsis" :title="store.selected?.title">{{ store.selected?.title }}</span>
         <span v-if="store.selected" class="panel-sublabel acp-subline">
-          <AcpStatus :state="store.selected.state" :live="registry.status === 'connected' && !store.error" />
+          <AcpStatus :state="store.selected.state" />
           <span class="acp-ellipsis" :title="store.selected.modelId">{{ store.selected.provider }}{{ store.selected.modelId ? ` · ${modelName(store.selected)}` : '' }}</span>
         </span>
       </div>
@@ -25,7 +25,7 @@
         </details>
         <div v-if="store.detail.session.permission" class="acp-notice"><strong>Awaiting master approval</strong><p>{{ store.detail.session.permission.title }}</p><details v-if="store.detail.session.permission.details"><summary>Requested action</summary><pre>{{ store.detail.session.permission.details }}</pre></details></div>
         <div v-if="store.detail.session.error" class="acp-notice">{{ store.detail.session.error }}</div>
-        <details v-for="row in rows" :key="row.key" class="acp-event" :class="{ fresh: isFresh(row.lastAt) }">
+        <details v-for="row in rows" :key="row.key" class="acp-event">
           <summary class="event-log-row acp-log-row">
             <time :datetime="new Date(row.at).toISOString()">{{ formatTimestamp(new Date(row.at).toISOString()) }}</time>
             <span class="event-log-action" :title="row.label">{{ row.label }}</span>
@@ -45,11 +45,12 @@
           <div class="acp-meta">Master task · {{ new Date(run.createdAt).toLocaleTimeString() }}</div>
           <details v-if="isLong(run.prompt)" class="acp-prompt acp-prompt--long">
             <summary><span class="acp-preview">{{ run.prompt }}</span><span class="acp-expand" /></summary>
-            <div class="acp-full">{{ run.prompt }}</div>
+            <AcpMarkdown class="acp-full" :source="run.prompt" />
           </details>
-          <p v-else class="acp-prompt">{{ run.prompt }}</p>
+          <AcpMarkdown v-else class="acp-prompt" :source="run.prompt" />
           <div class="acp-meta">{{ store.detail.session.provider }}{{ run.modelId ? ` · ${run.modelId}` : '' }} · {{ run.state }}</div>
-          <p class="acp-response">{{ run.response || (run.state === 'running' ? 'Waiting for agent output…' : 'No text response.') }}</p>
+          <AcpMarkdown v-if="run.response" class="acp-response" :source="run.response" />
+          <p v-else class="acp-response">{{ run.state === 'running' ? 'Waiting for agent output…' : 'No text response.' }}</p>
           <p v-if="run.error" class="acp-notice">{{ run.error }}</p>
           <span class="acp-meta">Run {{ run.id.slice(0,8) }}{{ run.stopReason ? ` · ${run.stopReason}` : '' }}</span>
         </article>
@@ -59,30 +60,20 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed } from "vue";
 import { formatTimestamp } from "@/lib/utils";
 import { logRows, modelName } from "@/lib/acp-activity";
-import { useRegistryStore } from "@/stores/registry";
+import AcpMarkdown from "./AcpMarkdown.vue";
 import AcpStatus from "./AcpStatus.vue";
 import {useAcpStore} from "@/stores/acp";
 defineProps<{mode:'trace'|'messages'}>();
 const store=useAcpStore();
-const registry=useRegistryStore();
 const rows=computed(()=>store.detail?logRows(store.detail.session.id,store.detail.activity):[]);
 const isLong=(prompt:string)=>prompt.length>200||prompt.split("\n").length>3;
-// Rows already present when a session is opened are history, not fresh.
-const baseline=ref(Infinity);
-watch(()=>store.detail?.session.id,id=>{
-  baseline.value=id?Math.max(0,...store.detail!.activity.map(event=>event.at)):Infinity;
-},{immediate:true});
-const isFresh=(at:number)=>at>baseline.value&&store.now-at<3000;
 </script>
 <style scoped>
 .acp-content {padding:12px;overflow-wrap:anywhere;}
 .acp-event {margin:0;}
-.acp-event.fresh {animation:acp-fresh 2s ease-out;}
-@keyframes acp-fresh { from { background:var(--surface-3); } to { background:transparent; } }
-@media (prefers-reduced-motion: reduce) { .acp-event.fresh {animation:none;} }
 .acp-models {color:var(--text-dim);margin:10px 0;}
 .acp-models ul {margin:6px 0 0;padding-left:16px;line-height:1.7;}
 .acp-event-details {padding:8px 10px 12px;}
@@ -107,7 +98,8 @@ const isFresh=(at:number)=>at>baseline.value&&store.now-at<3000;
 .acp-summary code {font-size:11px;}
 .acp-turn {padding:14px 0;border-bottom:1px solid var(--border-dim);}
 .acp-meta {font-size:11px;color:var(--text-dim);}
-.acp-prompt,.acp-response {white-space:pre-wrap;line-height:1.6;font-size:13px;margin:8px 0 16px;}
+.acp-prompt,.acp-response {line-height:1.6;font-size:13px;margin:8px 0 16px;}
+.acp-preview {white-space:pre-wrap;}
 .acp-prompt {padding:10px;border-left:2px solid var(--blue);background:var(--surface-1);}
 .acp-notice pre {white-space:pre-wrap;font-size:11px;}
 .acp-notice {padding:12px;border:1px solid var(--control-border);margin:12px 0;font-size:12px;white-space:pre-wrap;}

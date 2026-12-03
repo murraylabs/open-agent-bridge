@@ -7,7 +7,6 @@ import type { AcpDetail, AcpSession } from "../../../src/acp/types";
 const base=import.meta.env.VITE_REGISTRY_URL??"";
 const MAX_TRACKED_SESSIONS=100;
 const RANGE_KEY="oab.dashboard.activity-range.v1";
-const FLASH_GAP_MS=2000;
 function savedRange():RangeMinutes{
   try{const value=Number(localStorage.getItem(RANGE_KEY));return RANGES.find(r=>r===value)??5;}catch{return 5;}
 }
@@ -34,8 +33,6 @@ export const useAcpStore=defineStore("acp",()=>{
       entry=activity.get(id)!;
     }
     addActivity(entry,event,source,Date.now());
-    // Throttled so streaming output highlights a card periodically rather than strobing.
-    if(source==="live"&&Date.now()-(entry.flashAt??0)>=FLASH_GAP_MS)entry.flashAt=Date.now();
   }
   const range=ref<RangeMinutes>(savedRange());
   function setRange(value:RangeMinutes){range.value=value;try{localStorage.setItem(RANGE_KEY,String(value));}catch{/* Selection still applies. */}}
@@ -60,7 +57,6 @@ export const useAcpStore=defineStore("acp",()=>{
   const observed=computed(()=>observedBars(spans.value,now.value,range.value));
   const latest=(id:string)=>activity.get(id)?.latest;
   const lastAt=(id:string)=>activity.get(id)?.lastAt;
-  const flashAt=(id:string)=>activity.get(id)?.flashAt;
   onScopeDispose(()=>{unsubscribe();unsubscribeStatus();stop();});
   async function get<T>(path: string, signal: AbortSignal): Promise<T> {
     const response=await fetch(`${base}/acp${path}`,{headers:{"X-OAB-ACP":"1"},signal});
@@ -87,5 +83,5 @@ export const useAcpStore=defineStore("acp",()=>{
   function start(){if(active)return;active=true;now.value=Date.now();clock=setInterval(()=>{now.value=Date.now();},1000);void tick();}
   function stop(){active=false;clearInterval(clock);clearTimeout(timer);controller?.abort();}
   function select(id:string|null){selectedId.value=id;detail.value=null;void refresh();}
-  return {sessions,selectedId,selected,detail,error,now,range,setRange,bars,observed,latest,lastAt,flashAt,start,stop,select};
+  return {sessions,selectedId,selected,detail,error,now,range,setRange,bars,observed,latest,lastAt,start,stop,select};
 });

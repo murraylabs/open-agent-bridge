@@ -8,7 +8,7 @@
       <span class="panel-count">{{ acp.sessions.length + clientList.length + skillAgentList.length }}</span>
     </div>
 
-    <div class="scrollable agent-column" :class="{ offline: store.status !== 'connected' }">
+    <div class="scrollable agent-column">
     <AcpSessionList />
       <div v-if="acp.sessions.length === 0 && clientList.length === 0 && skillAgentList.length === 0" class="empty-state">
         <div class="empty-state__icon">
@@ -149,7 +149,6 @@ const identityGroups = computed<IdentityGroup[]>(() => {
   width: 100%;
 }
 .agent-column { flex: 1; }
-.agent-column.offline :deep([class*="pulse-"]) { animation: none; }
 .agent-sections { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-top: 1px solid var(--border-mid); }
 .client-sessions > summary { cursor: pointer; padding: 2px 0; }
 .client-sessions > summary > span { margin-right: 8px; }

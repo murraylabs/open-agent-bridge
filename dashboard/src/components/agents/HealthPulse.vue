@@ -1,7 +1,6 @@
 <template>
   <span
     class="health-dot"
-    :class="healthy ? 'pulse-healthy' : 'pulse-error'"
     :style="{ background: healthy ? 'var(--emerald)' : 'var(--red)' }"
     :title="healthy ? 'Healthy' : 'Unhealthy'"
   />

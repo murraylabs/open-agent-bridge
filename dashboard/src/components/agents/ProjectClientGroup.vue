@@ -3,7 +3,6 @@
     <div class="project-group__head" @click="expanded = !expanded">
       <span
         class="group-health-dot"
-        :class="allHealthy ? 'pulse-healthy' : 'pulse-error'"
         :style="{ background: allHealthy ? 'var(--emerald)' : 'var(--amber)' }"
       />
       <span class="group-name" :title="projectPath">{{ projectName }}</span>

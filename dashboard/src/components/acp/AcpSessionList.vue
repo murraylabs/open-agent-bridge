@@ -9,11 +9,11 @@
     <p v-if="registry.status !== 'connected'" class="acp-note" role="status"><span aria-hidden="true">○</span> {{ registry.status === 'connecting' ? 'Connecting to live events…' : 'Live events disconnected' }}</p>
     <p v-if="store.error" class="acp-note" role="status">{{ store.error }}</p>
     <p v-else-if="!store.sessions.length" class="acp-note">Tasks delegated by your master agent will appear here.</p>
-    <p v-if="store.sessions.length && !store.observed.every(Boolean)" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> not observed by this page (unknown)</p>
-    <AcpSessionCard v-for="session in current" :key="session.id" :session="session" :live="live" />
+    <p v-if="store.sessions.length && !store.observed.every(Boolean)" class="acp-note acp-legend"><span class="acp-swatch" aria-hidden="true" /> not fully observed by this page (unknown)</p>
+    <AcpSessionCard v-for="session in current" :key="session.id" :session="session" />
     <details v-if="stopped.length" class="acp-stopped">
       <summary>Stopped ({{ stopped.length }})</summary>
-      <AcpSessionCard v-for="session in stopped" :key="session.id" :session="session" :live="live" />
+      <AcpSessionCard v-for="session in stopped" :key="session.id" :session="session" />
     </details>
   </section>
 </template>
@@ -26,7 +26,6 @@ import { useRegistryStore } from "@/stores/registry";
 import AcpSessionCard from "./AcpSessionCard.vue";
 const store = useAcpStore();
 const registry = useRegistryStore();
-const live = computed(() => registry.status === "connected" && !store.error);
 const order: Record<AcpState, number> = { awaiting_permission: 0, running: 1, starting: 1, failed: 2, idle: 3, stopped: 4 };
 // Creation order within a group keeps cards from jumping on every event.
 const sorted = computed(() => [...store.sessions].sort((a, b) => order[a.state] - order[b.state] || b.createdAt - a.createdAt));
