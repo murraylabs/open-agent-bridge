@@ -104,7 +104,15 @@ onUnmounted(() => { observer?.disconnect(); window.removeEventListener("resize",
 
 <style scoped>
 .dashboard-grid { grid-template-columns: var(--agents-width) 6px minmax(260px, 1fr) 6px var(--messages-width); }
-.app-column { min-width: 0; border-right: 0; }
+.app-column { min-width: 0; border-right: 0; overflow: hidden; }
+/* Side-by-side panes fill the window and scroll internally; stacked panes scroll the page. */
+@media (min-width: 901px) {
+  .app-shell { height: 100vh; }
+  .dashboard-grid { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+}
+@media (min-width: 901px) and (max-width: 1180px) {
+  .dashboard-grid { grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+}
 .panel-divider { position: relative; cursor: col-resize; touch-action: none; background: var(--bg); outline: none; }
 .panel-divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 1px; background: var(--border-mid); }
 .panel-divider:hover::after, .panel-divider:focus-visible::after, .is-resizing .panel-divider:active::after { left: 1px; width: 4px; background: var(--blue); }
