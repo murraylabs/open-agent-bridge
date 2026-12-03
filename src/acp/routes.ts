@@ -65,6 +65,9 @@ export function acpRouter(manager: () => AcpManager): Router {
   router.get("/sessions", (req, res) =>
     res.json(manager().list(req.get("X-OAB-Identity"))),
   );
+  router.get("/activity", (req, res) =>
+    res.json(manager().activity(req.get("X-OAB-Identity"))),
+  );
   router.get("/sessions/:id", (req, res) => {
     try {
       res.json(manager().detail(req.params.id, req.get("X-OAB-Identity")));

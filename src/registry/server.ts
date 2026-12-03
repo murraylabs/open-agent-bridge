@@ -48,14 +48,35 @@ const dashboardDir =
 export class RegistryServer {
   private acpManager?: AcpManager;
   private getAcp(): AcpManager {
-    this.acpManager ??= new AcpManager(new AcpStore(process.env.OAB_ACP_DB_PATH), (session, kind, text, run) => {
-      const timestamp = new Date().toISOString();
-      this.eventBus.broadcast({ type: "task.update", timestamp, data: {
-        timestamp,
-        agentId: session.id, agentName: `${session.provider} · ACP`, taskId: run?.id ?? session.id,
-        state: session.state, skillId: "acp", payload: { kind, text, sessionId: session.id, cwd: session.cwd },
-      } });
-    });
+    this.acpManager ??= new AcpManager(
+      new AcpStore(process.env.OAB_ACP_DB_PATH),
+      (session, kind, text, run, activity) => {
+        const timestamp = new Date(activity?.at ?? Date.now()).toISOString();
+        this.eventBus.broadcast({
+          type: "task.update",
+          timestamp,
+          data: {
+            timestamp,
+            agentId: session.id,
+            agentName: `${session.provider} · ACP`,
+            taskId: run?.id ?? session.id,
+            state: session.state,
+            skillId: "acp",
+            payload: {
+              kind,
+              text,
+              sessionId: session.id,
+              cwd: session.cwd,
+              ...(activity?.runId ? { runId: activity.runId } : {}),
+              ...(activity?.eventId !== undefined
+                ? { eventId: activity.eventId }
+                : {}),
+              ...(activity?.tool ? { tool: activity.tool } : {}),
+            },
+          },
+        });
+      },
+    );
     return this.acpManager;
   }
   private eventBus = new RegistryEventBus();

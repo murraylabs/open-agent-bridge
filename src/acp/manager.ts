@@ -1,18 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { realpathSync, statSync } from "node:fs";
-import { AcpStore } from "./store.js";
+import { ACTIVITY_RETENTION_SECONDS, AcpStore } from "./store.js";
 import {
   AcpTransport,
   type AcpCallbacks,
   type AcpConnection,
 } from "./transport.js";
 import type {
+  AcpActivity,
+  AcpActivitySnapshot,
   AcpSession,
   AcpRun,
+  AcpRunResult,
   AcpProvider,
   AcpDelegate,
   AcpDetail,
+  AcpToolSnapshot,
+  AcpToolStatus,
 } from "./types.js";
 
 const commands: Record<AcpProvider, [string, string[]]> = {
@@ -31,16 +36,84 @@ interface Runtime {
   modelConfigId?: string;
   legacyModels?: boolean;
   idleTimer?: NodeJS.Timeout;
+  toolCalls?: Map<string, AcpToolSnapshot>;
   permission?: {
     id: string;
     resolve: (value: unknown) => void;
     timer: NodeJS.Timeout;
   };
 }
+const MAX_TOOL_SNAPSHOTS_PER_RUN = 256;
+const COVERAGE_HEARTBEAT_MS = 5_000;
+const MAX_ACTIVITY_SESSIONS = 100;
+
+function isTerminalToolStatus(status?: AcpToolStatus): boolean {
+  return status === "completed" || status === "failed";
+}
+
+function buildRunResult(run: AcpRun, session: AcpSession): AcpRunResult {
+  const terminal = run.state !== "running";
+  const awaitingPermission =
+    run.state === "running" &&
+    session.activeRunId === run.id &&
+    session.state === "awaiting_permission";
+  const startedAt = run.startedAt ?? null;
+  let endedAt: number | null = null;
+  let durationMs: number | null = null;
+  let source: "recorded" | "approximate_updatedAt" = "approximate_updatedAt";
+  if (run.state === "interrupted") {
+    endedAt = run.endedAt ?? run.updatedAt;
+    durationMs = Math.max(0, endedAt - (run.startedAt ?? run.createdAt));
+    source = "approximate_updatedAt";
+  } else if (terminal) {
+    if (run.startedAt !== undefined && run.endedAt !== undefined) {
+      endedAt = run.endedAt;
+      durationMs = Math.max(0, run.endedAt - run.startedAt);
+      source = "recorded";
+    } else {
+      endedAt = run.endedAt ?? run.updatedAt;
+      durationMs = Math.max(0, endedAt - (run.startedAt ?? run.createdAt));
+      source = "approximate_updatedAt";
+    }
+  } else {
+    source = run.startedAt !== undefined ? "recorded" : "approximate_updatedAt";
+  }
+  return {
+    schemaVersion: 1,
+    outcome: run.state,
+    terminal,
+    awaitingPermission,
+    response: {
+      field: "run.response",
+      source: "acp_agent_message_chunks",
+      chars: run.response.length,
+    },
+    stopReason: run.stopReason ?? null,
+    error: run.error ?? null,
+    model: {
+      requested: run.requestedModelId ?? null,
+      reported: run.modelId ?? null,
+    },
+    timing: {
+      createdAt: run.createdAt,
+      startedAt,
+      endedAt,
+      durationMs,
+      source,
+    },
+    files: null,
+    tests: null,
+    artifacts: null,
+    questions: null,
+    unobserved: ["files", "tests", "artifacts", "questions"],
+  };
+}
 export class AcpManager {
   private runtimes = new Map<string, Runtime>();
   private closing = false;
   private executions = new Set<Promise<void>>();
+  private coverageStart: number;
+  private coverageTimer: NodeJS.Timeout;
   constructor(
     private store = new AcpStore(),
     private changed: (
@@ -48,6 +121,7 @@ export class AcpManager {
       kind: string,
       text: string,
       run?: AcpRun,
+      activity?: AcpActivity,
     ) => void = () => {},
     private factory: ConnectionFactory = (p, c, cb) =>
       new AcpTransport(...commands[p], c, cb),
@@ -69,6 +143,15 @@ export class AcpManager {
       delete s.permission;
       store.saveSession(s);
     }
+    this.coverageStart = this.store.startCoverage(Date.now());
+    this.coverageTimer = setInterval(() => {
+      if (!this.closing) {
+        const now = Date.now();
+        this.store.updateCoverage(this.coverageStart, now);
+        this.store.pruneBuckets(now);
+      }
+    }, COVERAGE_HEARTBEAT_MS);
+    this.coverageTimer.unref();
   }
   list(identity?: string) {
     return this.store
@@ -86,8 +169,33 @@ export class AcpManager {
     const session = this.session(id, identity);
     return {
       session,
-      runs: this.store.runs(id),
+      runs: this.store.runs(id).map((r) => ({ ...r, result: buildRunResult(r, session) })),
       activity: this.store.activity(id),
+    };
+  }
+  activity(identity?: string): AcpActivitySnapshot {
+    const now = Date.now();
+    if (!this.closing) {
+      this.store.updateCoverage(this.coverageStart, now);
+      this.store.pruneBuckets(now);
+    }
+    const all = this.list(identity);
+    const included = all.slice(0, MAX_ACTIVITY_SESSIONS);
+    const cutoffSecond = Math.floor(now / 1000) - ACTIVITY_RETENTION_SECONDS;
+    const cutoffMs = now - ACTIVITY_RETENTION_SECONDS * 1000;
+    return {
+      version: 1,
+      now,
+      retentionSeconds: ACTIVITY_RETENTION_SECONDS,
+      coverage: this.store.coverage(cutoffMs, now),
+      sessions: this.store.bucketsForSessions(
+        included.map((s) => s.id),
+        cutoffSecond,
+      ),
+      truncated: all.length > included.length,
+      totalSessions: all.length,
+      includedSessions: included.length,
+      omittedSessions: Math.max(0, all.length - included.length),
     };
   }
   run(id: string, identity?: string) {
@@ -96,16 +204,25 @@ export class AcpManager {
     this.session(r.sessionId, identity);
     return r;
   }
-  private record(s: AcpSession, kind: string, text: string, run?: AcpRun) {
-    s.updatedAt = Date.now();
-    this.store.saveSession(s);
-    this.store.addActivity(s.id, {
-      at: s.updatedAt,
+  private record(
+    s: AcpSession,
+    kind: string,
+    text: string,
+    run?: AcpRun,
+    tool?: AcpToolSnapshot,
+  ) {
+    const at = Date.now();
+    s.updatedAt = at;
+    const boundedText = text.slice(0, 4000);
+    const activity: AcpActivity = {
+      at,
       kind,
-      text: text.slice(0, 4000),
-      runId: run?.id,
-    });
-    this.changed(s, kind, text.slice(0, 4000), run);
+      text: boundedText,
+      ...(run ? { runId: run.id } : {}),
+      ...(tool ? { tool } : {}),
+    };
+    const eventId = this.store.recordActivity(s, activity);
+    this.changed(s, kind, boundedText, run, { ...activity, eventId });
   }
   delegate(input: AcpDelegate, identity = "global") {
     if (this.closing) throw new Error("Gateway is shutting down");
@@ -190,6 +307,7 @@ export class AcpManager {
       let runtime = this.runtimes.get(id);
       if (runtime?.idleTimer) clearTimeout(runtime.idleTimer);
       if (!runtime) runtime = await this.start(id);
+      runtime.toolCalls?.clear();
       let s = this.session(id);
       const run = this.run(runId);
       if (run.state !== "running") return;
@@ -200,6 +318,8 @@ export class AcpManager {
       }
       if (this.run(runId).state !== "running") return;
       run.modelId = s.modelId;
+      run.startedAt = Date.now();
+      run.updatedAt = run.startedAt;
       this.store.saveRun(run, s.identity);
       s.state = "running";
       this.record(s, "running", "Agent is working", run);
@@ -217,7 +337,9 @@ export class AcpManager {
       current.state =
         result.stopReason === "cancelled" ? "cancelled" : "completed";
       current.stopReason = result.stopReason;
-      current.updatedAt = Date.now();
+      const endedAt = Date.now();
+      current.endedAt = endedAt;
+      current.updatedAt = endedAt;
       this.store.saveRun(current, s.identity);
       delete s.activeRunId;
       delete s.permission;
@@ -233,7 +355,9 @@ export class AcpManager {
       const s = this.session(id);
       run.state = "failed";
       run.error = error instanceof Error ? error.message : String(error);
-      run.updatedAt = Date.now();
+      const endedAt = Date.now();
+      run.endedAt = endedAt;
+      run.updatedAt = endedAt;
       this.store.saveRun(run, s.identity);
       delete s.activeRunId;
       delete s.permission;
@@ -257,7 +381,9 @@ export class AcpManager {
         if (run?.state === "running") {
           run.state = "failed";
           run.error = error.message;
-          run.updatedAt = Date.now();
+          const endedAt = Date.now();
+          run.endedAt = endedAt;
+          run.updatedAt = endedAt;
           this.store.saveRun(run, current.identity);
         }
         delete current.activeRunId;
@@ -364,6 +490,88 @@ export class AcpManager {
       return { provider, modelId: state.modelId, availableModels: state.availableModels ?? [] };
     } finally { connection.close(); }
   }
+  private mergeToolUpdate(
+    rt: Runtime,
+    runId: string,
+    u: any,
+    now: number,
+  ): AcpToolSnapshot | undefined {
+    const rawId =
+      typeof u.toolCallId === "string" && u.toolCallId.length > 0
+        ? u.toolCallId.slice(0, 256)
+        : undefined;
+    if (!rawId) return undefined;
+    rt.toolCalls ??= new Map();
+    const key = `${runId}\0${rawId}`;
+    const existing = rt.toolCalls.get(key);
+    const reuse =
+      u.sessionUpdate === "tool_call" &&
+      existing !== undefined &&
+      isTerminalToolStatus(existing.status);
+    let snapshot: AcpToolSnapshot;
+    if (!existing || reuse) {
+      if (!existing && rt.toolCalls.size >= MAX_TOOL_SNAPSHOTS_PER_RUN) {
+        let oldestTerminalKey: string | undefined;
+        let oldestTerminalAt = Infinity;
+        let oldestAnyKey: string | undefined;
+        let oldestAnyAt = Infinity;
+        for (const [k, v] of rt.toolCalls) {
+          if (v.updatedAt < oldestAnyAt) {
+            oldestAnyAt = v.updatedAt;
+            oldestAnyKey = k;
+          }
+          if (isTerminalToolStatus(v.status) && v.updatedAt < oldestTerminalAt) {
+            oldestTerminalAt = v.updatedAt;
+            oldestTerminalKey = k;
+          }
+        }
+        const evictKey = oldestTerminalKey ?? oldestAnyKey;
+        if (evictKey) rt.toolCalls.delete(evictKey);
+      }
+      snapshot = {
+        toolCallId: rawId,
+        instanceKey: `${runId}:${rawId}:${randomUUID()}`,
+        startedAt: now,
+        updatedAt: now,
+        updates: 0,
+      };
+      rt.toolCalls.set(key, snapshot);
+    } else {
+      snapshot = existing;
+    }
+    snapshot.updatedAt = now;
+    snapshot.updates += 1;
+    if (typeof u.title === "string" && u.title.length > 0)
+      snapshot.title = u.title.slice(0, 500);
+    if (typeof u.kind === "string" && u.kind.length > 0)
+      snapshot.kind = u.kind.slice(0, 128);
+    if (u.status !== undefined && u.status !== null) {
+      const s = String(u.status);
+      const nextStatus: AcpToolStatus =
+        s === "pending" ||
+        s === "in_progress" ||
+        s === "completed" ||
+        s === "failed"
+          ? s
+          : "unknown";
+      // Once a tool instance reaches a terminal status, ignore out-of-order nonterminal status regressions on tool_call_update.
+      if (!isTerminalToolStatus(snapshot.status) || isTerminalToolStatus(nextStatus)) {
+        snapshot.status = nextStatus;
+      }
+    }
+    if (Array.isArray(u.locations))
+      snapshot.locationsCount = u.locations.length;
+    if (Array.isArray(u.content))
+      snapshot.contentCount = u.content.length;
+    if (isTerminalToolStatus(snapshot.status)) {
+      snapshot.completedAt ??= now;
+      snapshot.durationMs = Math.max(
+        0,
+        snapshot.completedAt - snapshot.startedAt,
+      );
+    }
+    return { ...snapshot };
+  }
   private update(id: string, params: any) {
     const rt = this.runtimes.get(id);
     if (!rt?.ready) return; // Ignore history replay during session/load.
@@ -391,17 +599,20 @@ export class AcpManager {
         this.stop(id);
         return;
       }
+      const now = Date.now();
       run.response += u.content.text;
-      run.updatedAt = Date.now();
-      this.store.saveRun(run, s.identity);
+      run.updatedAt = now;
+      this.store.recordOutputChunk(s.id, run, s.identity, now);
       // Persist the transcript on every chunk; publish compact activity without model reasoning.
       this.changed(s, "output", u.content.text.slice(0, 4000), run);
     } else if (["tool_call", "tool_call_update"].includes(u?.sessionUpdate)) {
+      const tool = this.mergeToolUpdate(rt, run.id, u, Date.now());
       this.record(
         s,
         "tool",
         `${u.title ?? u.toolCallId ?? "Tool"}${u.status ? ` · ${u.status}` : ""}`,
         run,
+        tool,
       );
     } else if (u?.sessionUpdate === "plan" && Array.isArray(u.entries)) {
       this.record(
@@ -518,7 +729,9 @@ export class AcpManager {
     const run = s.activeRunId ? this.store.run(s.activeRunId) : undefined;
     if (run?.state === "running") {
       run.state = "cancelled";
-      run.updatedAt = Date.now();
+      const endedAt = Date.now();
+      run.endedAt = endedAt;
+      run.updatedAt = endedAt;
       this.store.saveRun(run, s.identity);
     }
     this.dispose(id);
@@ -543,14 +756,17 @@ export class AcpManager {
         session.permission ||
         Date.now() >= deadline
       )
-        return { session, run };
+        return { session, run: { ...run, result: buildRunResult(run, session) } };
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }
   async close() {
+    if (this.closing) return;
     this.closing = true;
+    clearInterval(this.coverageTimer);
     for (const id of [...this.runtimes.keys()]) this.stop(id);
     await Promise.allSettled([...this.executions]);
+    this.store.updateCoverage(this.coverageStart, Date.now());
     this.store.close();
   }
 }

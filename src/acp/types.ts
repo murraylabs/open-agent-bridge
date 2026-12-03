@@ -31,6 +31,36 @@ export interface AcpSession {
   error?: string;
   permission?: AcpPermission;
 }
+export interface AcpRunResult {
+  schemaVersion: 1;
+  outcome: AcpRun["state"];
+  terminal: boolean;
+  awaitingPermission: boolean;
+  response: {
+    field: "run.response";
+    source: "acp_agent_message_chunks";
+    chars: number;
+  };
+  stopReason: string | null;
+  error: string | null;
+  model: {
+    requested: string | null;
+    reported: string | null;
+  };
+  timing: {
+    createdAt: number;
+    startedAt: number | null;
+    endedAt: number | null;
+    durationMs: number | null;
+    source: "recorded" | "approximate_updatedAt";
+  };
+  files: null;
+  tests: null;
+  artifacts: null;
+  questions: null;
+  unobserved: ["files", "tests", "artifacts", "questions"];
+}
+
 export interface AcpRun {
   id: string;
   sessionId: string;
@@ -42,14 +72,54 @@ export interface AcpRun {
   state: "running" | "completed" | "failed" | "cancelled" | "interrupted";
   createdAt: number;
   updatedAt: number;
+  startedAt?: number;
+  endedAt?: number;
   stopReason?: string;
   error?: string;
+  result?: AcpRunResult;
 }
+
+export type AcpToolStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "unknown";
+
+export interface AcpToolSnapshot {
+  toolCallId: string;
+  instanceKey: string;
+  title?: string;
+  kind?: string;
+  status?: AcpToolStatus;
+  startedAt: number;
+  updatedAt: number;
+  completedAt?: number;
+  durationMs?: number;
+  updates: number;
+  locationsCount?: number;
+  contentCount?: number;
+}
+
 export interface AcpActivity {
   at: number;
   kind: string;
   text: string;
   runId?: string;
+  eventId?: number;
+  tool?: AcpToolSnapshot;
+}
+
+export interface AcpActivitySnapshot {
+  version: 1;
+  now: number;
+  retentionSeconds: number;
+  coverage: { start: number; end: number }[];
+  sessions: Record<string, [number, number][]>;
+  truncated: boolean;
+  totalSessions: number;
+  includedSessions: number;
+  omittedSessions: number;
 }
 export interface AcpDetail {
   session: AcpSession;

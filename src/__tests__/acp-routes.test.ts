@@ -7,6 +7,17 @@ let server: Server;
 let base: string;
 const manager = {
   list: vi.fn(() => []),
+  activity: vi.fn(() => ({
+    version: 1,
+    now: 1000,
+    retentionSeconds: 900,
+    coverage: [],
+    sessions: {},
+    truncated: false,
+    totalSessions: 0,
+    includedSessions: 0,
+    omittedSessions: 0,
+  })),
   models: vi.fn(async () => ({ availableModels: [] })),
   delegate: vi.fn(() => ({ run: { id: "r" } })),
   detail: vi.fn(() => ({})),
@@ -78,4 +89,13 @@ it("validates model discovery and returns provider metadata", async () => {
   expect(manager.models).toHaveBeenCalledWith("antigravity", "/tmp");
   const invalid = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider: "shell", cwd: "/tmp" }) });
   expect(invalid.status).toBe(400);
+});
+
+it("scopes GET /acp/activity by X-OAB-Identity when present and allows all when absent", async () => {
+  const scoped = await fetch(base + "/acp/activity", { headers: { "X-OAB-ACP": "1", "X-OAB-Identity": "master" } });
+  expect(scoped.status).toBe(200);
+  expect(manager.activity).toHaveBeenCalledWith("master");
+  const unscoped = await fetch(base + "/acp/activity", { headers: { "X-OAB-ACP": "1" } });
+  expect(unscoped.status).toBe(200);
+  expect(manager.activity).toHaveBeenLastCalledWith(undefined);
 });

@@ -4,8 +4,11 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { AcpSession, AcpRun, AcpActivity } from "./types.js";
 
+export const ACTIVITY_RETENTION_SECONDS = 900;
+
 export class AcpStore {
   private db: DatabaseSync;
+  private lastPrunedSecond = 0;
   constructor(path = join(homedir(), ".open-agent-bridge", "acp.sqlite")) {
     if (path !== ":memory:")
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -16,7 +19,47 @@ export class AcpStore {
       CREATE TABLE IF NOT EXISTS acp_runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, request_key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS acp_runs_session ON acp_runs(session_id);
       CREATE TABLE IF NOT EXISTS acp_activity (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, payload TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS acp_activity_session ON acp_activity(session_id, seq);`);
+      CREATE INDEX IF NOT EXISTS acp_activity_session ON acp_activity(session_id, seq);
+      CREATE TABLE IF NOT EXISTS acp_activity_buckets (session_id TEXT NOT NULL, second INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(session_id, second));
+      CREATE INDEX IF NOT EXISTS acp_activity_buckets_second ON acp_activity_buckets(second);
+      CREATE TABLE IF NOT EXISTS acp_gateway_coverage (start INTEGER PRIMARY KEY, end INTEGER NOT NULL);`);
+    this.pruneBuckets(Date.now(), true);
+  }
+  private tx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (e) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback error if transaction was already aborted.
+      }
+      throw e;
+    }
+  }
+  pruneBuckets(nowMs: number, force = false) {
+    const currentSecond = Math.floor(nowMs / 1000);
+    if (!force && currentSecond === this.lastPrunedSecond) return;
+    this.lastPrunedSecond = currentSecond;
+    const cutoffSecond = currentSecond - ACTIVITY_RETENTION_SECONDS;
+    this.db
+      .prepare("DELETE FROM acp_activity_buckets WHERE second < ?")
+      .run(cutoffSecond);
+    this.db
+      .prepare("DELETE FROM acp_gateway_coverage WHERE end < ?")
+      .run(nowMs - ACTIVITY_RETENTION_SECONDS * 1000);
+  }
+  private incrementBucket(sessionId: string, nowMs: number) {
+    const second = Math.floor(nowMs / 1000);
+    this.db
+      .prepare(
+        "INSERT INTO acp_activity_buckets(session_id, second, count) VALUES (?, ?, 1) ON CONFLICT(session_id, second) DO UPDATE SET count = count + 1",
+      )
+      .run(sessionId, second);
+    this.pruneBuckets(nowMs);
   }
   sessions(): AcpSession[] {
     return this.db
@@ -70,13 +113,17 @@ export class AcpStore {
   activity(id: string): AcpActivity[] {
     return this.db
       .prepare(
-        "SELECT payload FROM acp_activity WHERE session_id=? ORDER BY seq",
+        "SELECT seq, payload FROM acp_activity WHERE session_id=? ORDER BY seq",
       )
       .all(id)
-      .map((r) => JSON.parse(String(r.payload)));
+      .map((r) => {
+        const parsed = JSON.parse(String(r.payload)) as AcpActivity;
+        parsed.eventId ??= Number(r.seq);
+        return parsed;
+      });
   }
-  addActivity(id: string, activity: AcpActivity) {
-    this.db
+  addActivity(id: string, activity: AcpActivity): number {
+    const result = this.db
       .prepare("INSERT INTO acp_activity(session_id,payload) VALUES (?,?)")
       .run(id, JSON.stringify(activity));
     this.db
@@ -84,6 +131,92 @@ export class AcpStore {
         "DELETE FROM acp_activity WHERE session_id=? AND seq NOT IN (SELECT seq FROM acp_activity WHERE session_id=? ORDER BY seq DESC LIMIT 500)",
       )
       .run(id, id);
+    return Number(result.lastInsertRowid);
+  }
+  recordActivity(s: AcpSession, activity: AcpActivity): number {
+    return this.tx(() => {
+      this.saveSession(s);
+      const eventId = this.addActivity(s.id, activity);
+      this.incrementBucket(s.id, activity.at);
+      return eventId;
+    });
+  }
+  recordOutputChunk(
+    sessionId: string,
+    run: AcpRun,
+    identity: string,
+    nowMs: number,
+  ) {
+    this.tx(() => {
+      this.saveRun(run, identity);
+      this.incrementBucket(sessionId, nowMs);
+    });
+  }
+  startCoverage(nowMs: number): number {
+    return this.tx(() => {
+      const row = this.db
+        .prepare("SELECT MAX(start) AS maxStart FROM acp_gateway_coverage")
+        .get() as { maxStart: number | null } | undefined;
+      const maxStart = row?.maxStart;
+      const start =
+        maxStart !== null && maxStart !== undefined && maxStart >= nowMs
+          ? maxStart + 1
+          : nowMs;
+      this.db
+        .prepare("INSERT INTO acp_gateway_coverage(start, end) VALUES (?, ?)")
+        .run(start, start);
+      return start;
+    });
+  }
+  updateCoverage(start: number, endMs: number) {
+    this.db
+      .prepare(
+        "UPDATE acp_gateway_coverage SET end = MAX(end, ?) WHERE start = ?",
+      )
+      .run(endMs, start);
+  }
+  coverage(cutoffMs: number, nowMs: number): { start: number; end: number }[] {
+    const rows = this.db
+      .prepare(
+        "SELECT start, end FROM acp_gateway_coverage WHERE end >= ? ORDER BY start ASC",
+      )
+      .all(cutoffMs) as { start: number; end: number }[];
+    const spans: { start: number; end: number }[] = [];
+    for (const row of rows) {
+      const start = Math.max(Number(row.start), cutoffMs);
+      const end = Math.min(Number(row.end), nowMs);
+      if (end < start) continue;
+      const prev = spans[spans.length - 1];
+      if (prev && start <= prev.end) {
+        prev.end = Math.max(prev.end, end);
+      } else {
+        spans.push({ start, end });
+      }
+    }
+    return spans;
+  }
+  bucketsForSessions(
+    sessionIds: string[],
+    cutoffSecond: number,
+  ): Record<string, [number, number][]> {
+    const result: Record<string, [number, number][]> = {};
+    for (const id of sessionIds) result[id] = [];
+    if (!sessionIds.length) return result;
+    const placeholders = sessionIds.map(() => "?").join(",");
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, second, count FROM acp_activity_buckets WHERE second >= ? AND session_id IN (${placeholders}) ORDER BY second ASC`,
+      )
+      .all(cutoffSecond, ...sessionIds) as {
+      session_id: string;
+      second: number;
+      count: number;
+    }[];
+    for (const row of rows) {
+      const list = result[row.session_id];
+      if (list) list.push([Number(row.second), Number(row.count)]);
+    }
+    return result;
   }
   close() {
     this.db.close();

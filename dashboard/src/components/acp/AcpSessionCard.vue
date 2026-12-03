@@ -7,7 +7,7 @@
       <time class="acp-age" :datetime="new Date(activeAt).toISOString()" :title="`Last activity ${new Date(activeAt).toLocaleString()}`">{{ formatAge(activeAt, store.now) }}</time>
     </span>
     <span class="acp-action" :title="action">{{ session.provider }}<template v-if="action"> · {{ action }}</template></span>
-    <AcpSparkline v-if="session.state !== 'stopped' || bars.some(Boolean)" :bars="bars" :observed="store.observed" :minutes="store.range" />
+    <AcpSparkline v-if="session.state !== 'stopped' || bars.some(Boolean)" :bars="bars" :observed="store.observedFor(session.id)" :minutes="store.range" />
   </button>
 </template>
 <script setup lang="ts">

@@ -1,24 +1,35 @@
-// Bounded browser-observed activity for ACP sessions, built only from real gateway events.
+// Gateway-authoritative activity helpers for ACP sessions.
+
+export interface ToolSnapshotInfo {
+  toolCallId: string;
+  instanceKey: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  startedAt: number;
+  updatedAt: number;
+  completedAt?: number;
+  durationMs?: number;
+  updates: number;
+}
+
+export interface ActivitySnapshotInfo {
+  now: number;
+  coverage: { start: number; end: number }[];
+  sessions: Record<string, [number, number][]>;
+}
+
 export const RANGES = [1, 5, 15] as const;
 export type RangeMinutes = (typeof RANGES)[number];
 export const RETENTION_MS = 15 * 60_000;
 export const BAR_COUNT = 60;
-const MAX_RECORDS = 4_000;
-// A live broadcast is stamped just after the activity row it mirrors is persisted.
-const MATCH_MS = 1_000;
 
-interface ActivityRecord { at: number; live: boolean; polled: boolean }
 export interface SessionActivity {
   counts: Record<number, number>;
-  records: Map<string, ActivityRecord[]>;
-  recordCount: number;
-  /** Events at or before this time were evicted and must not be counted again. */
-  floor: number;
-  prunedSecond: number;
   lastAt?: number;
   latest?: { at: number; label: string };
 }
-export const emptyActivity = (): SessionActivity => ({ counts: {}, records: new Map(), recordCount: 0, floor: 0, prunedSecond: 0 });
+export const emptyActivity = (): SessionActivity => ({ counts: {} });
 
 /** The gateway falls back to the raw call ID when a tool update carries no title. */
 export function parseUnnamedTool(text: string): { id: string; status?: string } | undefined {
@@ -26,9 +37,13 @@ export function parseUnnamedTool(text: string): { id: string; status?: string } 
   return match ? { id: match[1], status: match[2] } : undefined;
 }
 
-export function describeActivity(kind: string, text: string): string {
+export function describeActivity(kind: string, text: string, tool?: ToolSnapshotInfo): string {
   // Output arrives as arbitrary fragments, so name the event rather than quote a piece of it.
   if (kind === "output") return "Streaming response output";
+  if (tool) {
+    if (tool.title) return `${tool.title}${tool.status ? ` · ${tool.status}` : ""}`.slice(0, 160);
+    return `Tool update${tool.status ? ` · ${tool.status}` : ""}`;
+  }
   const unnamed = kind === "tool" ? parseUnnamedTool(text) : undefined;
   if (unnamed) return `Tool update${unnamed.status ? ` · ${unnamed.status}` : ""}`;
   const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
@@ -36,63 +51,42 @@ export function describeActivity(kind: string, text: string): string {
   return line.slice(0, 160);
 }
 
-function prune(target: SessionActivity, now: number) {
-  const second = Math.floor(now / 1000);
-  if (target.prunedSecond === second) return;
-  target.prunedSecond = second;
-  const cutoff = now - RETENTION_MS;
-  for (const key of Object.keys(target.counts)) {
-    if (Number(key) * 1000 <= cutoff - 1000) delete target.counts[Number(key)];
-  }
-  dropRecords(target, cutoff);
-}
-
-function dropRecords(target: SessionActivity, cutoff: number) {
-  for (const [key, list] of target.records) {
-    const kept = list.filter(record => record.at > cutoff);
-    target.recordCount -= list.length - kept.length;
-    if (kept.length) target.records.set(key, kept);
-    else target.records.delete(key);
-  }
-}
-
-/** Counts an event once, whether it was seen on the websocket, in polled history, or both. */
-export function addActivity(
+/** Updates only the latest label and timestamp from live WebSocket events; never mutates bar counts. */
+export function observeLiveEvent(
   target: SessionActivity,
-  event: { at: number; kind: string; text: string },
-  source: "live" | "polled",
-  now: number,
+  event: { at: number; kind: string; text: string; tool?: ToolSnapshotInfo },
 ) {
-  const { at, kind, text } = event;
+  const { at, kind, text, tool } = event;
   if (!Number.isFinite(at)) return;
   if (!target.lastAt || at > target.lastAt) target.lastAt = at;
   // An update without a title must not replace the last named action.
-  const unnamed = kind === "tool" && parseUnnamedTool(text);
-  if (!target.latest || (!unnamed && at >= target.latest.at)) target.latest = { at, label: describeActivity(kind, text) };
-  prune(target, now);
-  if (at <= now - RETENTION_MS) return;
-  // Output chunks are never persisted, so they cannot be duplicated by polling.
-  if (kind !== "output") {
-    const key = JSON.stringify([kind, text.slice(0, 4000)]);
-    const list = target.records.get(key) ?? [];
-    if (source === "polled" && list.some(r => r.polled && r.at === at)) return;
-    const match = list.find(r => !r[source] && Math.abs(r.at - at) <= MATCH_MS);
-    if (match) {
-      match[source] = true;
-      if (source === "polled") match.at = at;
-      return;
-    }
-    if (source === "polled" && at <= target.floor) return;
-    list.push({ at, live: source === "live", polled: source === "polled" });
-    target.records.set(key, list);
-    if (++target.recordCount > MAX_RECORDS) {
-      const times = [...target.records.values()].flat().map(r => r.at).sort((a, b) => a - b);
-      target.floor = times[Math.floor(MAX_RECORDS / 4)];
-      dropRecords(target, target.floor);
-    }
+  const unnamed = tool ? !tool.title : kind === "tool" && Boolean(parseUnnamedTool(text));
+  if (!target.latest || (!unnamed && at >= target.latest.at)) {
+    target.latest = { at, label: describeActivity(kind, text, tool) };
   }
-  const second = Math.floor(at / 1000);
-  target.counts[second] = (target.counts[second] ?? 0) + 1;
+}
+
+/** Wholesale replaces per-second bucket counts from the authoritative gateway snapshot. */
+export function applyActivitySnapshot(
+  activityMap: Map<string, SessionActivity>,
+  snapshot: ActivitySnapshotInfo,
+) {
+  const included = new Set(Object.keys(snapshot.sessions));
+  for (const id of activityMap.keys()) {
+    if (!included.has(id)) activityMap.delete(id);
+  }
+  for (const [id, pairs] of Object.entries(snapshot.sessions)) {
+    let entry = activityMap.get(id);
+    if (!entry) {
+      entry = emptyActivity();
+      activityMap.set(id, entry);
+    }
+    const counts: Record<number, number> = {};
+    for (const [second, count] of pairs) {
+      counts[second] = count;
+    }
+    entry.counts = counts;
+  }
 }
 
 /**
@@ -122,10 +116,10 @@ export function barHeight(count: number, max: number): number {
   return Math.round(4 + (max - 4) * Math.min(1, Math.log2(count) / 6));
 }
 
-/** A period during which the event stream was connected; no end means still connected. */
+/** A period during which the gateway was running and recording buckets. */
 export interface ObservedSpan { start: number; end?: number }
 
-/** Whether each bar was observed for its whole period so far. Unobserved is unknown, not idle. */
+/** Whether each bar was covered by gateway history for its whole period so far. Uncovered is unknown, not idle. */
 export function observedBars(spans: ObservedSpan[], now: number, minutes: RangeMinutes): boolean[] {
   const { width, first } = barStarts(now, minutes);
   return Array.from({ length: BAR_COUNT }, (_, index) => {
@@ -143,15 +137,58 @@ export function formatAge(at: number, now: number): string {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
-export interface LogEvent { at: number; kind: string; text: string; runId?: string }
-export interface LogRow { key: string; at: number; lastAt: number; label: string; events: LogEvent[] }
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return `${mins}m ${secs}s`;
+}
 
-/** Merges only updates that carry the same call ID. Titled events carry none, so they stay separate. */
+export interface LogEvent {
+  at: number;
+  kind: string;
+  text: string;
+  runId?: string;
+  eventId?: number;
+  tool?: ToolSnapshotInfo;
+}
+export interface LogRow {
+  key: string;
+  at: number;
+  lastAt: number;
+  label: string;
+  events: LogEvent[];
+  tool?: ToolSnapshotInfo;
+}
+
+/** Groups tool updates by gateway instanceKey (falling back to legacy unnamed call IDs). */
 export function logRows(sessionId: string, events: LogEvent[]): LogRow[] {
   const rows: LogRow[] = [];
   const tools = new Map<string, LogRow>();
   const seen = new Map<string, number>();
   for (const event of events) {
+    if (event.tool) {
+      const key = JSON.stringify(["tool", sessionId, event.tool.instanceKey || `${event.runId ?? ""}:${event.tool.toolCallId}`]);
+      let row = tools.get(key);
+      if (!row) {
+        row = {
+          key,
+          at: event.tool.startedAt ?? event.at,
+          lastAt: event.tool.updatedAt ?? event.at,
+          label: "",
+          events: [],
+        };
+        tools.set(key, row);
+        rows.push(row);
+      }
+      row.events.push(event);
+      row.tool = event.tool;
+      row.lastAt = Math.max(row.lastAt, event.tool.updatedAt ?? event.at);
+      const title = event.tool.title ?? `Unnamed tool …${event.tool.toolCallId.slice(-6)}`;
+      row.label = `${title}${event.tool.status ? ` · ${event.tool.status}` : ""}`;
+      continue;
+    }
     const tool = event.kind === "tool" ? parseUnnamedTool(event.text) : undefined;
     if (tool) {
       const key = JSON.stringify([sessionId, event.runId, tool.id]);
@@ -165,6 +202,16 @@ export function logRows(sessionId: string, events: LogEvent[]): LogRow[] {
       row.lastAt = event.at;
       const status = [...row.events].reverse().map(e => parseUnnamedTool(e.text)?.status).find(Boolean);
       row.label = `Unnamed tool …${tool.id.slice(-6)}${status ? ` · ${status}` : ""}`;
+      continue;
+    }
+    if (event.eventId !== undefined) {
+      rows.push({
+        key: `event:${sessionId}:${event.eventId}`,
+        at: event.at,
+        lastAt: event.at,
+        label: event.text,
+        events: [event],
+      });
       continue;
     }
     // Content-based keys keep open rows stable when the gateway trims old history.
