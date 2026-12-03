@@ -30,11 +30,7 @@
     <div class="app-status">
       <div class="stat-chip registry-chip" :title="registryUrl">
         <span class="registry-dot"
-          :class="{
-            'pulse-healthy': status === 'connected',
-            'pulse-working': status === 'connecting',
-            'pulse-error':   status === 'disconnected' || status === 'error',
-          }"
+          :class="{ 'pulse-healthy': status === 'connected' && rawStatus === 'connected' }"
           :style="{
             background: status === 'connected' ? 'var(--emerald)' :
                         status === 'connecting' ? 'var(--amber)' : 'var(--red)'
