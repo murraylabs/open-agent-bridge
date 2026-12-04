@@ -3,7 +3,7 @@ import { AcpPeers } from "../acp/peers.js";
 import { AcpStore } from "../acp/store.js";
 import type { AcpSession } from "../acp/types.js";
 const stores: AcpStore[] = [];
-afterEach(() => { stores.splice(0).forEach(s => s.close()); vi.useRealTimers(); });
+afterEach(() => { stores.splice(0).forEach(s => { s.close(); }); vi.useRealTimers(); });
 function harness() {
  const store = new AcpStore(":memory:"); stores.push(store);
  const sessions = new Map(["a", "b", "c"].map(id => [id, { id, identity: id === "c" ? "other" : "master", state: "idle", title: id } as AcpSession]));
