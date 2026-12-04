@@ -1,4 +1,6 @@
-# open-agent-bridge
+# @murraylabs/open-agent-bridge
+
+Maintained by Murray Labs. This is an independent fork of [kevinArgueta96/open-agent-bridge](https://github.com/kevinArgueta96/open-agent-bridge), originally created by kevinArgueta96. It is not an official upstream release. The original MIT licence and copyright notice are preserved in [LICENSE](LICENSE).
 
 A local gateway that lets a master agent delegate work to ACP subagents and lets you watch their sessions in a dashboard.
 
@@ -17,7 +19,7 @@ Open [the dashboard](http://localhost:4999/dashboard/). Keep this command runnin
 
 The release includes the dashboard. Provider CLIs/adapters are installed separately (see below). Credentials and history remain in `~/.open-agent-bridge`, outside the installed package. Updating the package does not delete them. Stop your gateway before upgrading, then run the install command for the new release and restart it.
 
-The package is distributed through GitHub releases; it is not yet published to the npm registry by name.
+The existing v0.2.0 GitHub release above remains available under its original unscoped package name. Future npm publication uses `@murraylabs/open-agent-bridge` to distinguish this fork from upstream. It is not yet published to the npm registry; once published, the install command will be `npm install -g @murraylabs/open-agent-bridge`. The CLI commands remain `open-agent-bridge` and `oab`.
 
 ### Build from source
 
