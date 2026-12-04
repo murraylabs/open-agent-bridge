@@ -1,5 +1,5 @@
 {
-  "name": "open-agent-bridge",
+  "name": "@murraylabs/open-agent-bridge",
   "version": "0.2.0",
   "packageManager": "pnpm@10.34.9",
   "description": "Local ACP subagent gateway with MCP access",
@@ -55,5 +55,8 @@
   "homepage": "https://github.com/murraylabs/open-agent-bridge#readme",
   "bugs": {
     "url": "https://github.com/murraylabs/open-agent-bridge/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
