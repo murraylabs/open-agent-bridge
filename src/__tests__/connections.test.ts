@@ -27,7 +27,7 @@ describe("connection preferences", () => {
     expect(existsSync(path)).toBe(false);
     setConnectionMonitoring(path, "claude", false);
     const parsed = JSON.parse(readFileSync(path, "utf8"));
-    expect(parsed).toEqual({ version: 1, monitoring: { codex: true, claude: false, antigravity: true } });
+    expect(parsed).toEqual({ version: 1, monitoring: { codex: true, claude: false, antigravity: true, pi: true, opencode: true } });
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
   });
   it("refuses invalid and future settings without overwriting them", () => {
@@ -119,4 +119,17 @@ describe("client detection and connection", () => {
     expect(run.mock.calls.every(([, args]) => args[0] === "login" || args[0] === "mcp")).toBe(true);
     expect((await service().test("codex")).connected).toBe(false);
   });
+});
+
+it("migrates existing monitoring preferences without losing choices", () => {
+  const path = join(dir, "config.json");
+  writeFileSync(path, JSON.stringify({ version: 1, monitoring: { codex: false, claude: true, antigravity: true } }));
+  expect(readConnectionSettings(path).monitoring).toEqual({ codex: false, claude: true, antigravity: true, pi: true, opencode: true });
+});
+it.each(["pi", "opencode"] as const)("provides caller setup and live verification for %s", async id => {
+  const result = await service(baseRun, () => [id]).test(id);
+  expect(result.connected).toBe(true);
+  expect(result.client.authentication).toBe("unknown");
+  expect(result.client.setupCommand).toContain(id === "pi" ? "install-extension" : "install-plugin");
+  expect(result.client.setupCommand).not.toContain("TOKEN");
 });

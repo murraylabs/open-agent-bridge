@@ -1185,6 +1185,8 @@ open-agent-bridge registry start --port 4999
 
 [OpenCode](https://opencode.ai/docs/cli/acp) supports ACP directly; run `opencode auth login` first if needed. [Pi uses the community pi-acp adapter](https://github.com/svkozak/pi-acp), which launches `pi --mode rpc` and reuses Pi settings and credentials. The pinned adapter requires Pi 0.81.0+. Configure Pi providers through `pi` (use `/login` for OAuth) before delegating. If it reports authentication required, complete that setup first. Both commands must be on the gateway process’s PATH. Use `acp_models(provider="pi", cwd="/absolute/project/path")` or `provider="opencode"` to discover their models. These ACP providers are separate from the live-client messaging plugins.
 
+The dashboard’s **Connections → Subagents** section provides setup instructions and an explicit ACP connection check for all five providers. A check opens a temporary session, lists the current and available models, and closes it without sending a task. It confirms protocol connectivity, not whether a model request will succeed. The **Callers** tab configures clients that call the bridge themselves. A client can serve both roles. Pi and OpenCode caller setup provides a copyable user-level extension/plugin install command, followed by a live-session check.
+
 The CLI automatically loads `~/.open-agent-bridge/.env` at startup, including when starting the registry in the background. Store shared provider keys there, outside your project repository:
 
 ```dotenv

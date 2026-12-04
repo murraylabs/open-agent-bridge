@@ -6,7 +6,7 @@ import type { ConnectionId } from "../types/connections.js";
 
 const schema = z.object({
   version: z.literal(1),
-  monitoring: z.object({ codex: z.boolean(), claude: z.boolean(), antigravity: z.boolean() }).strict(),
+  monitoring: z.object({ codex: z.boolean(), claude: z.boolean(), antigravity: z.boolean(), pi: z.boolean().default(true), opencode: z.boolean().default(true) }).strict(),
 }).strict();
 export type ConnectionSettings = z.infer<typeof schema>;
 
@@ -16,7 +16,7 @@ export function readConnectionSettings(path: string): ConnectionSettings {
     text = readFileSync(path, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return { version: 1, monitoring: { codex: true, claude: true, antigravity: true } };
+      return { version: 1, monitoring: { codex: true, claude: true, antigravity: true, pi: true, opencode: true } };
     }
     throw new Error("Cannot read bridge settings. Check the file permissions.");
   }
