@@ -1170,19 +1170,24 @@ New tool events retain a bounded snapshot of the call ID, instance, title, kind,
 
 ### Gateway-managed ACP subagents
 
-The gateway can own subagent sessions for a master agent. Start only the registry; the master delegates through its bridge MCP tools, and the dashboard observes the work. No separate Claude/Codex/Antigravity terminal or dashboard launch action is needed.
+The gateway can own subagent sessions for a master agent. Start only the registry; the master delegates through its bridge MCP tools, and the dashboard observes the work. No separate Claude/Codex/Antigravity/Pi/OpenCode terminal or dashboard launch action is needed.
 
 Install the ACP adapters in the same environment as the gateway and sign in with the providers' normal clients:
 
 ```bash
 npm install -g @agentclientprotocol/codex-acp @agentclientprotocol/claude-agent-acp
 # Antigravity uses its installed agy acp command.
+# OpenCode uses its installed opencode acp command.
+# Pi needs its ACP adapter as well as the pi CLI:
+npm install -g pi-acp@0.0.35
 open-agent-bridge registry start --port 4999
 ```
 
+[OpenCode](https://opencode.ai/docs/cli/acp) supports ACP directly; run `opencode auth login` first if needed. [Pi uses the community pi-acp adapter](https://github.com/svkozak/pi-acp), which launches `pi --mode rpc` and reuses Pi settings and credentials. The pinned adapter requires Pi 0.81.0+. Configure Pi providers through `pi` (use `/login` for OAuth) before delegating. If it reports authentication required, complete that setup first. Both commands must be on the gateway process’s PATH. Use `acp_models(provider="pi", cwd="/absolute/project/path")` or `provider="opencode"` to discover their models. These ACP providers are separate from the live-client messaging plugins.
+
 Reload the master's MCP connection after upgrading the bridge. The workflow is:
 
-1. `acp_delegate(provider="claude", cwd="/absolute/project/path", task="Review the parser", requestId="review-parser-1")` returns a durable `session.id` and `run.id`. Providers are `claude`, `codex`, and `antigravity`.
+1. `acp_delegate(provider="claude", cwd="/absolute/project/path", task="Review the parser", requestId="review-parser-1")` returns a durable `session.id` and `run.id`. Providers are `claude`, `codex`, `antigravity`, `pi`, and `opencode`.
 2. `acp_wait(runId="…")` returns the accumulated response, task state, any pending permission, and a read-time `run.result` envelope (`schemaVersion: 1`, `outcome`, `stopReason`, `timing`, `model`, a reference to `run.response`, and `unobserved: ["files", "tests", "artifacts", "questions"]`). `state: "completed"` reflects the ACP turn ending; check `stopReason` (`max_tokens`, `max_turn_requests`, or `refusal` means the turn stopped without finishing normally). Calls wait up to 25 seconds; keep polling while the task is running. Permission requests are answered with `acp_permission(sessionId="…", permissionId="…", allow=true/false)` after reviewing the action. Approval is one-time, never a blanket bypass.
 3. Follow up using `acp_delegate(sessionId="…", task="Now explain the second finding", requestId="review-parser-2")`. The gateway reuses the native ACP session and its context. Reuse the **same requestId and task** only to retry a submission after a transport failure; this returns the original run instead of executing it twice.
 4. Use `acp_sessions` and `acp_session` to rediscover sessions and inspect their history. `acp_stop` cancels work and releases the process without deleting history. Cancellation does not undo file changes.

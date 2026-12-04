@@ -99,3 +99,13 @@ it("scopes GET /acp/activity by X-OAB-Identity when present and allows all when 
   expect(unscoped.status).toBe(200);
   expect(manager.activity).toHaveBeenLastCalledWith(undefined);
 });
+
+it.each(["pi", "opencode"])("accepts %s for delegation and model discovery", async (provider) => {
+  const input = { provider, cwd: "/tmp", task: "hello", requestId: "new-provider" };
+  const response = await fetch(base + "/acp/delegate", { method: "POST", headers, body: JSON.stringify(input) });
+  expect(response.status).toBe(202);
+  expect(manager.delegate).toHaveBeenCalledWith(input, "master");
+  const models = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider, cwd: "/tmp" }) });
+  expect(models.status).toBe(200);
+  expect(manager.models).toHaveBeenCalledWith(provider, "/tmp");
+});
