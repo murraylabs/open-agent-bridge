@@ -8,30 +8,15 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/DashboardView.vue"),
   },
   {
-    path: "/agents/:id",
-    name: "agent-detail",
-    component: () => import("@/views/AgentDetailView.vue"),
-    props: true,
-  },
-  {
-    path: "/inbox",
-    name: "inbox",
-    component: () => import("@/views/InboxView.vue"),
-  },
-  {
-    path: "/plans",
-    name: "plans",
-    component: () => import("@/views/PlansView.vue"),
-  },
-  {
     path: "/connections",
     name: "connections",
     component: () => import("@/views/ConnectionsView.vue"),
   },
+  { path: "/settings", name: "settings", component: () => import("@/views/SettingsView.vue") },
   // Legacy redirect
   {
     path: "/channels",
-    redirect: "/inbox",
+    redirect: "/",
   },
   {
     path: "/:pathMatch(.*)*",

@@ -24,13 +24,6 @@ import type {
 const REGISTRY_PORT = 4999;
 const HEALTH_CHECK_INTERVAL_MS = 60_000;
 const ACK_SWEEP_INTERVAL_MS = 60_000;
-const CONVERSATION_CLEANUP_INTERVAL_MS = 60 * 60_000; // hourly
-const CONVERSATION_RETENTION_MS = 30 * 24 * 60 * 60_000; // 30 days
-// Resolved (answered/failed) threads are pruned aggressively so a burst of
-// handled traffic never buries or stalls fresh messages in any inbox.
-const TERMINAL_SWEEP_INTERVAL_MS = 5 * 60_000; // every 5 min
-const TERMINAL_RETENTION_MS = 60 * 60_000; // keep resolved threads 60 min
-
 // Resolve the built dashboard. In a production/global install it ships next to
 // the compiled server at dist/dashboard (`build:all` copies it there). In dev
 // (tsx from src/) it lives at <repo>/dashboard/dist. Prefer the shipped copy and
@@ -86,8 +79,6 @@ export class RegistryServer {
   private httpServer: ReturnType<typeof createServer> | null = null;
   private healthCheckTimer: NodeJS.Timeout | null = null;
   private ackSweepTimer: NodeJS.Timeout | null = null;
-  private conversationCleanupTimer: NodeJS.Timeout | null = null;
-  private terminalSweepTimer: NodeJS.Timeout | null = null;
   private wsClients = new Set<WebSocket>();
   private agentWsMap = new Map<string, WebSocket>();
 
@@ -184,50 +175,6 @@ export class RegistryServer {
       });
     });
 
-    // AG-UI SSE proxy — forward streaming from dashboard → agent
-    // Avoids cross-origin fetch issues; dashboard uses /agents/:id/ag-ui (same-origin via proxy)
-    this.app.post("/agents/:id/ag-ui", async (req, res) => {
-      const entry = this.store.get(req.params.id);
-      if (!entry || !entry.url) {
-        res.status(404).json({ error: "Agent not found or has no URL" });
-        return;
-      }
-
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.flushHeaders();
-
-      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-      req.on("close", () => { reader?.cancel(); });
-
-      try {
-        const upstream = await fetch(`${entry.url}/ag-ui`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(req.body),
-        });
-
-        if (!upstream.ok || !upstream.body) {
-          res.write(`data: ${JSON.stringify({ type: "RUN_ERROR", message: `Agent HTTP ${upstream.status}` })}\n\n`);
-          res.end();
-          return;
-        }
-
-        reader = upstream.body.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done || !res.writable) break;
-          res.write(value);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        res.write(`data: ${JSON.stringify({ type: "RUN_ERROR", message: msg })}\n\n`);
-      }
-      res.end();
-    });
-
     // Task lifecycle events from agents
     this.app.post("/events", (req, res) => {
       const { agentId, agentName, taskId, state, skillId, timestamp, payload, clientId, clientName } = req.body as {
@@ -250,76 +197,6 @@ export class RegistryServer {
 
       this.eventBus.broadcast(event);
       res.json({ ok: true });
-    });
-
-    // Push a notification to the Claude terminal via claude/channel
-    this.app.post("/notify-claude", (req, res) => {
-      const { agentId, agentName, toAgentId, content, meta, conversationId, messageId, replyTo, taskId, requiresAck, expectsResponse, expiresAt } = req.body as {
-        agentId?: string;
-        agentName?: string;
-        toAgentId?: string;
-        content: string;
-        meta?: Record<string, unknown>;
-        conversationId?: string;
-        messageId?: string;
-        replyTo?: string;
-        taskId?: string;
-        requiresAck?: boolean;
-        expectsResponse?: boolean;
-        expiresAt?: number;
-      };
-
-      if (!content) {
-        res.status(400).json({ error: "content is required" });
-        return;
-      }
-
-      const { message, created } = this.channelStore.createMessage({
-        conversationId,
-        messageId,
-        replyTo,
-        fromAgentId: agentId ?? "unknown",
-        fromAgentName: agentName,
-        taskId,
-        toAgentId: toAgentId ?? "claude",
-        kind: "chat",
-        content,
-        meta,
-        expiresAt,
-        requiresAck,
-        expectsResponse,
-      });
-
-      // Idempotency: if a duplicate `messageId` was posted (e.g. client retried due
-      // to a transient network error), the store returns the original row and we
-      // suppress the rebroadcast so receivers don't see it twice.
-      if (created) {
-        this.eventBus.broadcast({
-          type: "channel.message",
-          timestamp: new Date().toISOString(),
-          data: message,
-        });
-
-        // Backward-compatible event for older listeners
-        this.eventBus.broadcast({
-          type: "claude.notify",
-          timestamp: new Date().toISOString(),
-          data: { agentId, agentName, content, meta, conversationId: message.conversationId, messageId: message.messageId },
-        });
-
-        // Targeted delivery: if message has a specific recipient, send directly to their WS.
-        // sendToAgent evicts the agentWsMap entry if the socket has died since the
-        // last keepalive cycle.
-        if (message.toAgentId) {
-          this.sendToAgent(message.toAgentId, {
-            type: "channel.message",
-            timestamp: new Date().toISOString(),
-            data: message,
-          });
-        }
-      }
-
-      res.json({ ok: true, conversationId: message.conversationId, messageId: message.messageId, deduplicated: !created });
     });
 
     this.app.post("/channel/messages", (req, res) => {
@@ -616,26 +493,6 @@ export class RegistryServer {
             this.agentWsMap.set(msg.agentId, ws);
             console.error(`[Registry WS] Agent identified: ${msg.agentId}`);
 
-            // Clean up stale store entries for the same logical client (same projectPath + clientName)
-            const identifiedEntry = this.store.get(msg.agentId);
-            if (identifiedEntry?.entryType === "client" && identifiedEntry.clientInfo?.clientName) {
-              for (const other of this.store.list()) {
-                if (
-                  other.agentId !== msg.agentId &&
-                  other.entryType === "client" &&
-                  other.clientInfo?.clientName === identifiedEntry.clientInfo.clientName &&
-                  other.projectPath === identifiedEntry.projectPath
-                ) {
-                  this.store.deregister(other.agentId);
-                  const otherWs = this.agentWsMap.get(other.agentId);
-                  if (otherWs) {
-                    this.agentWsMap.delete(other.agentId);
-                    try { otherWs.close(4001, "Superseded"); } catch { otherWs.terminate(); }
-                  }
-                }
-              }
-            }
-
             ws.send(JSON.stringify({ type: "identified", agentId: msg.agentId }));
             return;
           }
@@ -721,21 +578,7 @@ export class RegistryServer {
     // gives the dashboard a definitive end-state instead of a "pending forever".
     this.ackSweepTimer = setInterval(() => this.sweepExpiredAcks(), ACK_SWEEP_INTERVAL_MS);
 
-    // Conversation cleanup: hourly, delete conversations whose last activity is
-    // older than the retention window. Bounds SQLite growth on long-running
-    // registries without affecting any active conversation.
-    this.conversationCleanupTimer = setInterval(
-      () => this.sweepStaleConversations(),
-      CONVERSATION_CLEANUP_INTERVAL_MS,
-    );
-
-    // Terminal sweep: every few minutes, delete answered/failed threads older
-    // than the short terminal-retention window so resolved traffic can't
-    // saturate inboxes or slow the per-call conversation scan.
-    this.terminalSweepTimer = setInterval(
-      () => this.sweepTerminalConversations(),
-      TERMINAL_SWEEP_INTERVAL_MS,
-    );
+    // Legacy channel history is retained; no automatic deletion sweeps.
 
     console.error(`[Registry] Listening on http://localhost:${this.port}`);
     console.error(`[Registry] Dashboard: http://localhost:${this.port}/dashboard`);
@@ -760,30 +603,6 @@ export class RegistryServer {
       this.agentWsMap.delete(agentId);
       console.error(`[Registry] sendToAgent(${agentId}) failed, evicted: ${err instanceof Error ? err.message : err}`);
       return false;
-    }
-  }
-
-  private sweepStaleConversations(): void {
-    try {
-      const cutoff = Date.now() - CONVERSATION_RETENTION_MS;
-      const removed = this.channelStore.deleteConversationsOlderThan(cutoff);
-      if (removed > 0) {
-        console.error(`[Registry] Cleanup removed ${removed} stale conversation(s) older than ${CONVERSATION_RETENTION_MS / (24 * 60 * 60_000)} day(s)`);
-      }
-    } catch (err: unknown) {
-      console.error("[Registry] Conversation cleanup failed:", err instanceof Error ? err.message : err);
-    }
-  }
-
-  private sweepTerminalConversations(): void {
-    try {
-      const cutoff = Date.now() - TERMINAL_RETENTION_MS;
-      const removed = this.channelStore.deleteTerminalConversationsOlderThan(cutoff);
-      if (removed > 0) {
-        console.error(`[Registry] Terminal sweep removed ${removed} resolved conversation(s) older than ${TERMINAL_RETENTION_MS / 60_000} min`);
-      }
-    } catch (err: unknown) {
-      console.error("[Registry] Terminal sweep failed:", err instanceof Error ? err.message : err);
     }
   }
 
@@ -820,12 +639,6 @@ export class RegistryServer {
     }
     if (this.ackSweepTimer) {
       clearInterval(this.ackSweepTimer);
-    }
-    if (this.conversationCleanupTimer) {
-      clearInterval(this.conversationCleanupTimer);
-    }
-    if (this.terminalSweepTimer) {
-      clearInterval(this.terminalSweepTimer);
     }
 
     // Close all WS clients

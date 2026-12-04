@@ -37,7 +37,7 @@
     <div v-else-if="filteredEvents.length === 0" class="empty-state">
       <div class="empty-state__icon">◎</div>
       <p class="empty-state__title">No events yet</p>
-      <p class="empty-state__body">Once an agent connects, a task runs or a channel message moves through the bridge, the timeline will start filling in.</p>
+      <p class="empty-state__body">Gateway session activity appears here as tasks run. Select a session for its persisted history.</p>
     </div>
 
     <div v-else-if="groupMode === 'flat'" ref="scrollEl" class="scrollable trace-list">
@@ -53,7 +53,7 @@
       </template>
       <template v-if="ungroupedEvents.length > 0">
         <div class="trace-group-header">
-          no conversation · {{ ungroupedEvents.length }} event{{ ungroupedEvents.length !== 1 ? 's' : '' }}
+          no task · {{ ungroupedEvents.length }} event{{ ungroupedEvents.length !== 1 ? 's' : '' }}
         </div>
         <TraceEntry v-for="event in ungroupedEvents" :key="event.id" :event="event" />
       </template>
@@ -76,10 +76,10 @@ const showFilters = ref(false);
 const activeFilters = computed(() => Object.values(store.filters).filter(Boolean).length);
 
 const groupedEvents = computed(() => {
-  const withConv = filteredEvents.value.filter((e) => e.conversationId);
+  const withConv = filteredEvents.value.filter((e) => e.taskId);
   const map = new Map<string, typeof withConv>();
   for (const event of withConv) {
-    const key = event.conversationId!;
+    const key = event.taskId;
     if (!map.has(key)) map.set(key, []);
     map.get(key)!.push(event);
   }
@@ -90,7 +90,7 @@ const groupedEvents = computed(() => {
 });
 
 const ungroupedEvents = computed(() =>
-  filteredEvents.value.filter((e) => !e.conversationId)
+  filteredEvents.value.filter((e) => !e.taskId)
 );
 
 watch(() => store.events.length, async () => {

@@ -14,7 +14,7 @@
         title="Drag to resize · Arrow keys to adjust · Double-click to reset"
         @pointerdown="startDrag($event, 'right')" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag"
         @keydown="resizeWithKey($event, 'right')" @dblclick="resetWidth('right')" />
-      <div id="dashboard-messages" class="app-column"><AcpSessionPanel v-if="acp.selectedId" mode="messages" /><ClientMessagePanel v-else /></div>
+      <div id="dashboard-messages" class="app-column"><AcpSessionPanel v-if="acp.selectedId" mode="messages" /><div v-else class="panel"><div class="panel-header"><span class="panel-label">Task and response</span></div><div class="empty-state">Select a session to view its tasks and responses.</div></div></div>
     </div>
   </div>
 </template>
@@ -24,7 +24,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import AppHeader from "@/components/layout/AppHeader.vue";
 import AgentGrid from "@/components/agents/AgentGrid.vue";
 import TraceTimeline from "@/components/trace/TraceTimeline.vue";
-import ClientMessagePanel from "@/components/chat/ClientMessagePanel.vue";
+
 
 import AcpSessionPanel from "@/components/acp/AcpSessionPanel.vue";
 import { useAcpStore } from "@/stores/acp";

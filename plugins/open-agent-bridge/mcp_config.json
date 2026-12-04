@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "open-agent-bridge": {
-      "command": "open-agent-bridge",
-      "args": ["mcp", "start"]
-    }
-  }
-}

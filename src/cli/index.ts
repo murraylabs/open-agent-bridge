@@ -6,24 +6,11 @@ import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { registerInitCommand } from "./commands/init.js";
 import { registerUpCommand } from "./commands/up.js";
-import { registerStartCommand } from "./commands/start.js";
 import { registerRegistryCommand } from "./commands/registry.js";
 import { registerListCommand } from "./commands/list.js";
 import { registerPruneCommand } from "./commands/prune.js";
-import { registerHealthCommand } from "./commands/health.js";
-import { registerAskCommand } from "./commands/ask.js";
-import { registerFindCommand } from "./commands/find.js";
-import { registerDelegateCommand } from "./commands/delegate.js";
-import { registerBroadcastCommand } from "./commands/broadcast.js";
 import { registerMcpCommand } from "./commands/mcp.js";
-import { registerLaunchCommand } from "./commands/launch.js";
-import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerDashboardCommand } from "./commands/dashboard.js";
-import { registerCodexCommand } from "./commands/codex.js";
-import { registerAntigravityCommand } from "./commands/antigravity.js";
-import { registerOpenCodeCommand } from "./commands/opencode.js";
-import { registerPiCommand } from "./commands/pi.js";
-import { registerPromptCommand } from "./commands/prompt.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -41,31 +28,18 @@ const program = new Command();
 
 program
   .name("open-agent-bridge")
-  .description("Local agent communication protocol — A2A + MCP + WebSocket")
+  .description("Local ACP subagent gateway with MCP access")
   .version(readVersion());
 
 // Setup & lifecycle (the low-friction surface)
 registerInitCommand(program);
 registerUpCommand(program);
-registerLaunchCommand(program);
-registerDoctorCommand(program);
 
 // Core
-registerStartCommand(program);
 registerRegistryCommand(program);
 registerListCommand(program);
 registerPruneCommand(program);
-registerHealthCommand(program);
-registerAskCommand(program);
-registerFindCommand(program);
-registerDelegateCommand(program);
-registerBroadcastCommand(program);
 registerMcpCommand(program);
 registerDashboardCommand(program);
-registerCodexCommand(program);
-registerAntigravityCommand(program);
-registerOpenCodeCommand(program);
-registerPiCommand(program);
-registerPromptCommand(program);
 
 program.parse(process.argv);

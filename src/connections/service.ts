@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, platform, release } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { buildCodexMcpAddArgs, MCP_SERVER_NAME, writeMcpConfig } from "../cli/lib/mcp-config.js";
 import { resolveCliEntry, whichBinary } from "../cli/lib/runtime.js";
 import { CONNECTION_IDS, type ConnectionId, type ConnectionStatus, type ConnectionsSnapshot, type ConnectionTest } from "../types/connections.js";
@@ -108,24 +107,20 @@ export class ConnectionsService {
       return status;
     }
     const aliases = id === "claude" ? ["claude", "claude-code"] : id === "codex" ? ["codex", "codex-cli"] : id === "antigravity" ? ["antigravity", "antigravity-cli", "agy"] : [id];
-    status.liveSessions = this.liveClients().filter((name) => aliases.includes(name.toLowerCase())).length;
+    status.liveSessions = this.liveClients().filter((name) => aliases.some(alias => name.toLowerCase() === alias || name.toLowerCase().startsWith(`${alias}-`) || name.toLowerCase().startsWith(`${alias}_`))).length;
     if (!binary) {
       status.authenticationDetail = "Install this client in the environment shown above, then refresh.";
       status.configurationDetail = "Client not installed.";
       return status;
     }
-    if (id === "pi" || id === "opencode") {
-      const candidates = id === "pi"
-        ? [join(this.projectPath, ".pi", "extensions", "open-agent-bridge.ts"), join(this.home, ".pi", "agent", "extensions", "open-agent-bridge.ts")]
-        : [join(this.projectPath, ".opencode", "plugins"), join(process.env.XDG_CONFIG_HOME ?? join(this.home, ".config"), "opencode", "plugins")]
-            .flatMap(dir => [join(dir, "agent-bridge.ts"), join(dir, "open-agent-bridge", "index.ts")]);
-      status.configured = candidates.some(path => existsSync(path)) ? "yes" : "no";
-      status.configurationDetail = status.configured === "yes" ? "Bridge integration file found. Test a live session to verify it loads." : "Bridge integration file not found in the project or user installation.";
-      status.authenticationDetail = "Provider sign-in is checked by the client. A detected integration file does not verify model access.";
-      status.setupScope = id === "pi" ? "Pi user extensions (all projects)" : "OpenCode user plugins (all projects)";
+    if (id === "pi" || id === "opencode" || id === "antigravity") {
+      status.configured = status.liveSessions ? "yes" : "unknown";
+      status.configurationDetail = status.liveSessions ? "A gateway MCP caller is connected." : "Import the bridge MCP entry into this client's MCP settings, then restart it and test.";
+      status.authenticationDetail = "Provider sign-in is managed by the client. Gateway MCP access does not require a provider login.";
+      status.setupScope = "Your client's MCP server configuration";
       const quote = (value: string) => "'" + value.replaceAll("'", platform() === "win32" ? "''" : "'\"'\"'") + "'";
-      status.setupCommand = (platform() === "win32" ? "& " : "") + [this.nodePath, this.cliEntry, id, id === "pi" ? "install-extension" : "install-plugin", ...(id === "opencode" ? ["--global"] : [])].map(quote).join(" ");
-      status.setupHint = "Run the install command in your terminal, then restart the client. This installs the bridge integration in your user directory.";
+      status.setupCommand = (platform() === "win32" ? "& " : "") + [this.nodePath, this.cliEntry, "mcp", "config", "--local"].map(quote).join(" ");
+      status.setupHint = "Run this command to print the MCP entry, then import it into your client's MCP settings. No live-message injection plugin is required." + (id === "pi" ? " Pi needs an MCP-capable extension such as pi-mcp-adapter." : "");
       return status;
     }
     if (id === "claude") {
@@ -167,22 +162,8 @@ export class ConnectionsService {
         status.configurationDetail = "Could not inspect Codex MCP configuration. Check it in your terminal.";
         status.setupAvailable = false;
       }
-    } else {
-      // agy has no documented non-interactive authentication status command.
-      status.authenticationDetail = "Sign-in cannot be checked automatically. Open agy and complete its sign-in flow.";
-      const plugins = await this.run(binary, ["plugin", "list", "--json"]);
-      if (plugins.ok && json(plugins.stdout) !== null) {
-        status.configured = /"name"\s*:\s*"oab"/.test(plugins.stdout) ? "yes" : "no";
-        status.configurationDetail = status.configured === "yes" ? "Antigravity oab plugin found." : "Antigravity oab plugin is missing.";
-      } else {
-        status.configurationDetail = "Could not inspect Antigravity plugins. Run agy plugin list --json in your terminal.";
-        status.setupAvailable = false;
-      }
-      if (!this.findBinary("open-agent-bridge")) {
-        status.setupAvailable = false;
-        status.setupHint = "The Antigravity plugin needs open-agent-bridge on PATH. Install the built bridge with npm install -g . from its repository, then restart the registry and refresh.";
-      }
     }
+
     return status;
   }
 
@@ -202,7 +183,7 @@ export class ConnectionsService {
   }
 
   async connect(id: ConnectionId): Promise<ConnectionStatus> {
-    if (id === "pi" || id === "opencode") throw new Error("Use the setup command shown in Connections, then recheck.");
+    if (id === "pi" || id === "opencode" || id === "antigravity") throw new Error("Use the setup command shown in Connections, then recheck.");
     if (this.configuring.has(id)) throw new Error("Setup is already running for this client.");
     this.configuring.add(id);
     try {
@@ -217,7 +198,7 @@ export class ConnectionsService {
       } else {
         const binary = this.findBinary(definitions[id].bin);
         if (!binary) throw new Error("Client is no longer on PATH. Refresh and try again.");
-        const args = id === "codex" ? buildCodexMcpAddArgs(entry) : ["plugin", "install", fileURLToPath(new URL("../../plugins/open-agent-bridge", import.meta.url))];
+        const args = buildCodexMcpAddArgs(entry);
         const result = await this.run(binary, args, 60_000);
         if (!result.ok) throw new Error("Client setup did not complete. Inspect the client's MCP/plugin settings in your terminal before retrying.");
       }

@@ -22,6 +22,7 @@ export interface BuildMcpConfigOptions {
   projectPath?: string;
   identity?: string;
   mode?: McpConfigMode;
+  registryUrl?: string;
 }
 
 /** Prefer the linked global binary when it's on PATH; otherwise fall back to
@@ -41,6 +42,7 @@ export function buildMcpServerEntry(opts: BuildMcpConfigOptions = {}): McpServer
   const projectPath = resolve(opts.projectPath ?? process.cwd());
   const mode = opts.mode ?? defaultMcpMode();
 
+  const registryArgs = opts.registryUrl ? ["--registry-url", opts.registryUrl] : [];
   const env: Record<string, string> = { AGENT_BRIDGE_PROJECT: projectPath };
   // Only bake in an identity when it's a real, non-default namespace — keeps the
   // common case clean (omitting it falls back to "global" at runtime).
@@ -49,9 +51,9 @@ export function buildMcpServerEntry(opts: BuildMcpConfigOptions = {}): McpServer
   }
 
   if (mode === "linked") {
-    return { command: linkedBinaryName(), args: ["mcp", "start"], env };
+    return { command: linkedBinaryName(), args: ["mcp", "start", ...registryArgs], env };
   }
-  return { command: "node", args: [resolveCliEntry(), "mcp", "start"], env };
+  return { command: "node", args: [resolveCliEntry(), "mcp", "start", ...registryArgs], env };
 }
 
 export function buildMcpConfig(opts: BuildMcpConfigOptions = {}): {

@@ -25,7 +25,7 @@
       <section v-show="tab === 'subagents'" id="subagents-panel" role="tabpanel" aria-labelledby="subagents-tab"><AcpConnections :project-path="snapshot?.projectPath" /></section>
       <section v-show="tab === 'callers'" id="callers-panel" role="tabpanel" aria-labelledby="callers-tab">
       <h2>Callers</h2>
-      <p>The same client can be a caller and a subagent. These connections let interactive clients use bridge tools and receive messages.</p>
+      <p>The same client can be a caller and a subagent. These connections let master agents use the gateway’s MCP tools. No live-session injection plugin is needed.</p>
 
       <div v-if="snapshot" class="connections-grid" :aria-busy="busy">
         <article v-for="client in snapshot.clients" :key="client.id" class="connection-card" :class="{ 'connection-card--paused': !client.monitored }">
@@ -38,7 +38,7 @@
             <li><span class="step-marker" :class="{ 'step-marker--ok': client.installed }">1</span><div><strong>Install client</strong><p>{{ client.installed ? 'Available in this environment' : 'Install the provider’s client in this environment, then refresh.' }}</p></div><span>{{ client.installed ? '✓' : '—' }}</span></li>
             <li><span class="step-marker" :class="{ 'step-marker--ok': client.authentication === 'yes' }">2</span><div><strong>Sign in</strong><p>{{ client.authenticationDetail }}</p></div><span>{{ client.authentication === 'yes' ? '✓' : client.authentication === 'no' ? '!' : '?' }}</span></li>
             <li><span class="step-marker" :class="{ 'step-marker--ok': client.configured === 'yes' }">3</span><div><strong>Set up bridge</strong><p>{{ client.configurationDetail }}</p></div><span>{{ client.configured === 'yes' ? '✓' : client.configured === 'no' ? '—' : '?' }}</span></li>
-            <li><span class="step-marker" :class="{ 'step-marker--ok': client.liveSessions > 0 }">4</span><div><strong>Verify connection</strong><p>{{ client.liveSessions ? `${client.liveSessions} live bridge session(s)` : 'Start or restart the client, then test.' }}</p></div><span>{{ client.liveSessions ? '✓' : '—' }}</span></li>
+            <li><span class="step-marker" :class="{ 'step-marker--ok': client.liveSessions > 0 }">4</span><div><strong>Verify connection</strong><p>{{ client.liveSessions ? `${client.liveSessions} live bridge session(s)` : 'Start or restart the MCP client, then test.' }}</p></div><span>{{ client.liveSessions ? '✓' : '—' }}</span></li>
           </ol>
           <p v-if="!client.setupAvailable && client.monitored" class="setup-hint">{{ client.setupHint }}</p>
           <div class="connection-actions">
@@ -66,7 +66,7 @@
           <p>{{ guide.client.setupHint }}</p>
           <template v-if="guide.client.setupCommand">
             <div class="command-row"><code>{{ guide.client.setupCommand }}</code><button class="btn-ghost" @click="copy(guide.client.setupCommand)">{{ copied ? 'Copied' : 'Copy command' }}</button></div>
-            <button class="btn-primary" :disabled="busy" @click="refresh">I’ve installed it — recheck</button>
+            <button class="btn-primary" :disabled="busy" @click="refresh">I’ve configured it — recheck</button>
           </template>
           <button v-else class="btn-primary" :disabled="busy" @click="setup(guide.client)">{{ working ? 'Setting up…' : 'Connect client' }}</button>
         </template>
@@ -74,7 +74,7 @@
 
       <footer v-if="snapshot" class="connections-footer">
         <p>Preferences: <code>{{ snapshot.settingsPath }}</code>. Only monitoring choices are stored here. Pausing monitoring does not sign out or disconnect a client.</p>
-        <p>Google integration uses Antigravity (<code>agy</code>); a dedicated Gemini CLI integration is not available. Connection tests check the live bridge link and do not send a model prompt.</p>
+        <p>Caller setup is independent of ACP provider setup. Connection tests check the live bridge link and do not send a model prompt.</p>
       </footer>
       </section>
     </main>

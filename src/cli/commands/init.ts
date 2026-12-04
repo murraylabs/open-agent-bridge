@@ -2,7 +2,7 @@
 // non-interactive with --yes (or when stdout/stdin isn't a TTY).
 //
 // Detects the project, picks an identity + clients, writes .mcp.json, brings the
-// registry up as a background daemon, configures plugin-based clients, and prints
+// registry up as a background daemon, configures MCP callers, and prints
 // tailored next steps. Replaces the user's `oab-mcp` shell alias and more.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -88,7 +88,7 @@ export function registerInitCommand(program: Command): void {
       const fail = (msg: string) => (interactive ? p.log.error(msg) : console.error(chalk.red("✗") + " " + msg));
 
       // 1. Write .mcp.json (Claude Code reads this directly).
-      const entry = buildMcpServerEntry({ projectPath, identity, mode });
+      const entry = buildMcpServerEntry({ projectPath, identity, mode, registryUrl: `http://localhost:${port}` });
       const { merged } = writeMcpConfig(resolve(projectPath, ".mcp.json"), entry);
       ok(`.mcp.json ${merged ? "updated" : "written"} ${chalk.dim(`(mode: ${mode}, identity: ${identity})`)}`);
 
@@ -100,7 +100,7 @@ export function registerInitCommand(program: Command): void {
         fail("Could not start registry: " + (err instanceof Error ? err.message : String(err)));
       }
 
-      // 3. Configure plugin-based clients by reusing their existing installers.
+      // 3. Configure Codex through its CLI; other callers import their MCP entry.
       for (const client of clients) {
         if (client === "codex") {
           // Codex ignores .mcp.json — register via its own CLI into ~/.codex/config.toml.
@@ -126,22 +126,8 @@ export function registerInitCommand(program: Command): void {
             else warn(`${path} already declares ${MCP_SERVER_NAME} — left as is; check its AGENT_BRIDGE_IDENTITY`);
           }
         }
-        if (client === "pi") {
-          // pi's extension registers the MCP server itself, so there is no config to write.
-          try {
-            execFileSync(process.execPath, [resolveCliEntry(), "pi", "install-extension"], { stdio: "inherit" });
-          } catch {
-            warn("Could not install the pi extension — run `oab pi install-extension` manually");
-          }
-        }
-        if (client === "opencode" || client === "antigravity") {
-          // agy's plugin is installed into agy itself (all workspaces); OpenCode's into the project.
-          const args = client === "opencode" ? ["--project", projectPath] : [];
-          try {
-            execFileSync(process.execPath, [resolveCliEntry(), client, "install-plugin", ...args], { stdio: "inherit" });
-          } catch {
-            warn(`Could not auto-configure ${client} — run \`oab ${client} install-plugin --project ${projectPath}\` manually`);
-          }
+        if (["pi", "opencode", "antigravity"].includes(client)) {
+          ok(`${client}: import the MCP entry from .mcp.json into your client's MCP configuration. Pi requires an MCP-capable extension.`);
         }
       }
 
@@ -150,11 +136,11 @@ export function registerInitCommand(program: Command): void {
       const idFlag = identity !== "global" ? ` --identity ${identity}` : "";
       const lines: string[] = [];
       if (clients.includes("claude"))
-        lines.push(`Claude Code:  ${chalk.cyan("claude")}  ${chalk.dim("(Claude Code < 2.1.224: oab claude --legacy-channels)")}`);
+        lines.push(`Claude Code:  ${chalk.cyan("claude")}  ${chalk.dim("(MCP caller)")}`);
       if (clients.includes("codex"))
-        lines.push(`Codex:        ${chalk.cyan("codex")}   ${chalk.dim(`(codex < 0.162 or headless: oab codex start${idFlag})`)}`);
-      if (clients.includes("opencode")) lines.push(`OpenCode:     ${chalk.cyan("opencode")}  ${chalk.dim("(plugin installed; OpenCode ≥ 1.18.29 or 2.x)")}`);
-      if (clients.includes("antigravity")) lines.push(`Antigravity:  ${chalk.cyan("agy")}       ${chalk.dim("(plugin installed: MCP + hooks)")}`);
+        lines.push(`Codex:        ${chalk.cyan("codex")}   ${chalk.dim(`(MCP caller)`)}`);
+      if (clients.includes("opencode")) lines.push(`OpenCode:     ${chalk.cyan("opencode")}  ${chalk.dim("(configure MCP from .mcp.json)")}`);
+      if (clients.includes("antigravity")) lines.push(`Antigravity:  ${chalk.cyan("agy")}       ${chalk.dim("(configure MCP from .mcp.json)")}`);
       if (clients.includes("pi")) lines.push(`pi:           ${chalk.cyan("pi")}`);
       lines.push(`Status:       ${chalk.cyan("oab status")}`);
       lines.push(`Stop hub:     ${chalk.cyan("oab down")}`);
