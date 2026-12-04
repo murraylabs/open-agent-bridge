@@ -1,0 +1,20 @@
+import express from "express";
+import { createServer, type Server } from "node:http";
+import { afterEach, expect, it, vi } from "vitest";
+import { peerRouter } from "../acp/peer-routes.js";
+import type { AcpManager } from "../acp/manager.js";
+const servers: Server[] = [];
+afterEach(async () => { for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise<void>(r=>s.close(()=>r())); } });
+it("requires scoped credentials, rejects browser calls and offers no master actions", async () => {
+ const peers = { list: vi.fn((token: string) => { if(token !== "a".repeat(64)) throw new Error("invalid credentials"); return []; }), create: vi.fn() };
+ const app=express();app.use(express.json());app.use("/acp-peer",peerRouter(()=>({peers}) as unknown as AcpManager));
+ const server=createServer(app);servers.push(server);await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));
+ const url=`http://127.0.0.1:${(server.address() as {port:number}).port}/acp-peer`;
+ const post=(action: string, headers: Record<string,string>={})=>fetch(`${url}/${action}`,{method:"POST",headers:{"Content-Type":"application/json",...headers},body:"{}"});
+ expect((await post("list")).status).toBe(403);
+ expect((await post("list",{Authorization:`Bearer ${"b".repeat(64)}`})).status).toBe(403);
+ expect((await post("list",{Authorization:`Bearer ${"a".repeat(64)}`,Origin:"http://localhost"})).status).toBe(403);
+ expect((await post("create",{Authorization:`Bearer ${"a".repeat(64)}`})).status).toBe(404);
+ expect((await post("list",{Authorization:`Bearer ${"a".repeat(64)}`})).status).toBe(200);
+ expect(peers.create).not.toHaveBeenCalled();
+});

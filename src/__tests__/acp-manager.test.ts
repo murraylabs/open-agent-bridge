@@ -607,3 +607,24 @@ it("computes run.result envelope for running, awaiting_permission, cancelled, an
   });
   expect(failedWait.run.result?.timing.endedAt).toBeTypeOf("number");
 });
+it("revokes peer grants on provider crash before allowing a resumed session", async () => {
+ const h=harness();
+ const a=h.manager.delegate({...task,requestId:"peer-a"},"master"); await h.manager.wait(a.run.id,"master",1000);
+ const b=h.manager.delegate({...task,requestId:"peer-b"},"master"); await h.manager.wait(b.run.id,"master",1000);
+ for(const id of [a.session.id,b.session.id])h.manager.peers.ready(h.manager.peers.issueToken(id));
+ const team=h.manager.peers.create("master",[a.session.id,b.session.id],60);
+ h.callbacks.exited(new Error("synthetic crash"));
+ expect(h.manager.peers.inspect(team.id,"master").active).toBe(false);
+ const resumed=h.manager.delegate({sessionId:b.session.id,task:"follow-up",requestId:"peer-resume"},"master"); await h.manager.wait(resumed.run.id,"master",1000);
+ expect(h.manager.peers.inspect(team.id,"master").active).toBe(false);
+});
+
+it("keeps peer tooling opt-in and prevents changing it during retries or follow-ups", async () => {
+ const h=harness();const initial=h.manager.delegate({...task,peerMessaging:true,requestId:"peer-opt-in"},"master");
+ await h.manager.wait(initial.run.id,"master",1000);
+ expect(initial.session.peerMessaging).toBe(true);
+ expect(()=>h.manager.delegate({...task,requestId:"peer-opt-in"},"master")).toThrow(/different task/);
+ expect(()=>h.manager.delegate({sessionId:initial.session.id,peerMessaging:false,task:"follow up",requestId:"peer-change"},"master")).toThrow(/new session/);
+ const plain=h.manager.delegate({...task,requestId:"plain-session"},"master");
+ expect(plain.session.peerMessaging).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { peerRouter } from "../acp/peer-routes.js";
 // Registry HTTP server — central discovery service on :4999
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
@@ -69,6 +70,8 @@ export class RegistryServer {
           },
         });
       },
+      undefined,
+      `http://localhost:${this.port}`,
     );
     return this.acpManager;
   }
@@ -88,6 +91,7 @@ export class RegistryServer {
 
   private setupRoutes(): void {
     this.app.use(express.json());
+    this.app.use("/acp-peer", peerRouter(() => this.getAcp()));
     this.app.use("/acp", acpRouter(() => this.getAcp()));
     this.app.use("/connections", connectionsRouter(new ConnectionsService({
       registryUrl: `http://localhost:${this.port}`,

@@ -39,6 +39,13 @@ export function registerAcpTools(
       };
     }
   }
+  server.registerTool("acp_team_create", {
+    description: "Grant peer messaging to 2–8 existing active ACP sessions created with peerMessaging=true in your identity namespace. Every member can message every other member. Default lifetime one hour; off until granted, revoked on stop/restart. Agents receive restricted peer_list/peer_send/peer_inbox tools; messages are queued and require explicit inbox reads, never start automatic model turns. Coordinate follow-ups so recipients check their inbox. Cooperative permissions, not isolation from agents with local shell access.",
+    inputSchema: { sessionIds: z.array(z.string().uuid()).min(2).max(8), ttlSeconds: z.number().int().min(60).max(86400).optional() },
+  }, input => request("/teams", input));
+  server.registerTool("acp_team", { description: "Inspect a team's membership and expiry. Messages appear in each member's session activity.", inputSchema: { teamId: z.string().uuid() } }, ({ teamId }) => request(`/teams/${teamId}`));
+  server.registerTool("acp_team_messages", { description: "Read the persistent team message log, including after revocation or activity-log rollover. Paginated; pass nextCursor as after.", inputSchema: { teamId: z.string().uuid(), after: z.number().int().min(0).optional() } }, ({ teamId, after }) => request(`/teams/${teamId}/messages?after=${after ?? 0}`));
+  server.registerTool("acp_team_revoke", { description: "Revoke all peer access for a team immediately. Preserve message history.", inputSchema: { teamId: z.string().uuid() } }, ({ teamId }) => request(`/teams/${teamId}/revoke`, {}));
   server.registerTool("acp_models", {
     description: "Discover the provider's current default and available model IDs for a workspace. Starts a temporary ACP session without sending a task, then closes the process. Pass an advertised modelId to acp_delegate. Existing session model metadata is also available through acp_session.",
     inputSchema: { provider: z.enum(ACP_PROVIDERS), cwd: z.string().min(1) },
@@ -49,6 +56,7 @@ export function registerAcpTools(
       description:
         "Delegate a task to a gateway-managed ACP subagent (Codex, Claude, Antigravity, Pi, OpenCode). No agent terminal is needed. Use acp_models to discover model IDs; pass modelId to select a model before the task (also supported on follow-ups). Omit it to keep the session selection or provider default. For a new session supply provider and absolute cwd. To follow up, supply sessionId instead. Returns sessionId and run.id immediately; call acp_wait until completed. Reuse requestId when retrying a submission to avoid duplicate work. Session history and progress appear in the dashboard. Inspect pending permissions before approving with acp_permission. Never silently retry failed/interrupted tasks that may have changed files.",
       inputSchema: {
+        peerMessaging: z.boolean().optional().describe("Opt in when creating a session to load restricted peer tools. Default false; requires provider support. Cannot change on an existing session. Access still requires a master team grant."),
         modelId: z.string().trim().min(1).max(256).optional(),
         provider: z.enum(ACP_PROVIDERS).optional(),
         cwd: z.string().optional(),

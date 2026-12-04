@@ -5,6 +5,7 @@ import type { AcpManager } from "./manager.js";
 
 export const delegateSchema = z
   .object({
+    peerMessaging: z.boolean().optional(),
     modelId: z.string().trim().min(1).max(256).optional(),
     provider: z.enum(ACP_PROVIDERS).optional(),
     cwd: z.string().max(4096).optional(),
@@ -62,6 +63,26 @@ export function acpRouter(manager: () => AcpManager): Router {
       return;
     }
     next();
+  });
+  router.post("/teams", (req, res) => {
+    const input = z.object({ sessionIds: z.array(z.string().uuid()).min(2).max(8), ttlSeconds: z.number().int().min(60).max(86400).default(3600) }).strict().safeParse(req.body);
+    if (!input.success) { res.status(400).json({ error: "Invalid team request" }); return; }
+    try { res.json(manager().peers.create(req.get("X-OAB-Identity") ?? "global", input.data.sessionIds, input.data.ttlSeconds)); }
+    catch (error) { res.status(409).json({ error: (error as Error).message }); }
+  });
+  router.get("/teams/:id/messages", (req, res) => {
+    const parsed = z.coerce.number().int().min(0).safeParse(req.query.after ?? 0);
+    if (!parsed.success) { res.status(400).json({ error: "Invalid message cursor" }); return; }
+    try { res.json(manager().peers.messages(req.params.id, req.get("X-OAB-Identity") ?? "global", parsed.data)); }
+    catch (error) { res.status(404).json({ error: (error as Error).message }); }
+  });
+  router.get("/teams/:id", (req, res) => {
+    try { res.json(manager().peers.inspect(req.params.id, req.get("X-OAB-Identity") ?? "global")); }
+    catch (error) { res.status(404).json({ error: (error as Error).message }); }
+  });
+  router.post("/teams/:id/revoke", (req, res) => {
+    try { res.json(manager().peers.revoke(req.params.id, req.get("X-OAB-Identity") ?? "global")); }
+    catch (error) { res.status(404).json({ error: (error as Error).message }); }
   });
   router.get("/sessions", (req, res) =>
     res.json(manager().list(req.get("X-OAB-Identity"))),

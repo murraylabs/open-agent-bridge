@@ -1,3 +1,4 @@
+import type { PeerTeam, PeerMessage } from "./peers.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,6 +16,9 @@ export class AcpStore {
     this.db = new DatabaseSync(path);
     if (path !== ":memory:") chmodSync(path, 0o600);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS acp_peer_teams (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS acp_peer_messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, team_id TEXT NOT NULL, recipient TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS acp_peer_inbox ON acp_peer_messages(team_id, recipient, seq);
       CREATE TABLE IF NOT EXISTS acp_sessions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS acp_runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, request_key TEXT UNIQUE NOT NULL, payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS acp_runs_session ON acp_runs(session_id);
@@ -128,9 +132,9 @@ export class AcpStore {
       .run(id, JSON.stringify(activity));
     this.db
       .prepare(
-        "DELETE FROM acp_activity WHERE session_id=? AND seq NOT IN (SELECT seq FROM acp_activity WHERE session_id=? ORDER BY seq DESC LIMIT 500)",
+        "DELETE FROM acp_activity WHERE session_id=? AND (CASE WHEN json_extract(payload, '$.kind')='peer' THEN 1 ELSE 0 END)=? AND seq NOT IN (SELECT seq FROM acp_activity WHERE session_id=? AND (CASE WHEN json_extract(payload, '$.kind')='peer' THEN 1 ELSE 0 END)=? ORDER BY seq DESC LIMIT ?)",
       )
-      .run(id, id);
+      .run(id, activity.kind === "peer" ? 1 : 0, id, activity.kind === "peer" ? 1 : 0, activity.kind === "peer" ? 100 : 500);
     return Number(result.lastInsertRowid);
   }
   recordActivity(s: AcpSession, activity: AcpActivity): number {
@@ -217,6 +221,18 @@ export class AcpStore {
       if (list) list.push([Number(row.second), Number(row.count)]);
     }
     return result;
+  }
+  peerTeams(): PeerTeam[] { return this.db.prepare("SELECT payload FROM acp_peer_teams").all().map(r => JSON.parse(String(r.payload))); }
+  peerTeam(id: string): PeerTeam | undefined { const row = this.db.prepare("SELECT payload FROM acp_peer_teams WHERE id=?").get(id); return row ? JSON.parse(String(row.payload)) : undefined; }
+  savePeerTeam(team: PeerTeam) { this.db.prepare("INSERT INTO acp_peer_teams VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload").run(team.id, JSON.stringify({ id: team.id, identity: team.identity, sessionIds: team.sessionIds, createdAt: team.createdAt, expiresAt: team.expiresAt, revoked: team.revoked })); }
+  savePeerMessage(message: PeerMessage) { this.db.prepare("INSERT INTO acp_peer_messages(team_id,recipient,payload) VALUES (?,?,?)").run(message.teamId, message.to, JSON.stringify(message)); }
+  peerMessageCount(teamId: string) { return Number(this.db.prepare("SELECT COUNT(*) AS count FROM acp_peer_messages WHERE team_id=?").get(teamId)?.count ?? 0); }
+  peerMessages(teamId: string, recipient: string | undefined, after: number) {
+    const rows = recipient === undefined
+      ? this.db.prepare("SELECT seq,payload FROM acp_peer_messages WHERE team_id=? AND seq>? ORDER BY seq LIMIT 51").all(teamId, after)
+      : this.db.prepare("SELECT seq,payload FROM acp_peer_messages WHERE team_id=? AND recipient=? AND seq>? ORDER BY seq LIMIT 51").all(teamId, recipient, after);
+    const messages = rows.slice(0, 50).map(r => ({ ...JSON.parse(String(r.payload)), cursor: Number(r.seq) }));
+    return { messages, nextCursor: messages.at(-1)?.cursor ?? after, hasMore: rows.length > 50 };
   }
   close() {
     this.db.close();

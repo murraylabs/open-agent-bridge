@@ -81,7 +81,7 @@ export function registerMcpCommand(program: Command): void {
 
       try {
         await client.health();
-        console.log("Gateway available. MCP tools: acp_models, acp_delegate, acp_sessions, acp_session, acp_wait, acp_stop, acp_permission.");
+        console.log("Gateway available. MCP tools: acp_models, acp_delegate, acp_sessions, acp_session, acp_wait, acp_stop, acp_permission, acp_team_create, acp_team, acp_team_messages, acp_team_revoke.");
       } catch {
         console.error(chalk.red("Registry not available. Start it with: open-agent-bridge registry start"));
         process.exit(1);

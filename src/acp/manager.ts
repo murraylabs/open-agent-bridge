@@ -1,6 +1,8 @@
+import { AcpPeers } from "./peers.js";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { ACTIVITY_RETENTION_SECONDS, AcpStore } from "./store.js";
 import {
   AcpTransport,
@@ -116,6 +118,7 @@ export class AcpManager {
   private executions = new Set<Promise<void>>();
   private coverageStart: number;
   private coverageTimer: NodeJS.Timeout;
+  readonly peers: AcpPeers;
   constructor(
     private store = new AcpStore(),
     private changed: (
@@ -127,7 +130,9 @@ export class AcpManager {
     ) => void = () => {},
     private factory: ConnectionFactory = (p, c, cb) =>
       new AcpTransport(...commands[p], c, cb),
+    private peerGatewayUrl?: string,
   ) {
+    this.peers = new AcpPeers(store, (id, identity) => this.session(id, identity), (id, text) => this.record(this.session(id), "peer", text));
     // A restart never silently replays a task that may have modified a workspace.
     for (const s of store.sessions()) {
       if (s.activeRunId) {
@@ -159,6 +164,7 @@ export class AcpManager {
     return this.store
       .sessions()
       .filter((s) => identity === undefined || s.identity === identity)
+      .map(s => ({ ...s, peerMessagingAvailable: this.peers.available(s.id) }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
   private session(id: string, identity?: string) {
@@ -170,7 +176,7 @@ export class AcpManager {
   detail(id: string, identity?: string): AcpDetail {
     const session = this.session(id, identity);
     return {
-      session,
+      session: { ...session, peerMessagingAvailable: this.peers.available(id) },
       runs: this.store.runs(id).map((r) => ({ ...r, result: buildRunResult(r, session) })),
       activity: this.store.activity(id),
     };
@@ -233,6 +239,7 @@ export class AcpManager {
       const session = this.session(prior.sessionId, identity);
       if (
         prior.prompt !== input.task ||
+        ((input.peerMessaging !== undefined || !input.sessionId) && Boolean(input.peerMessaging) !== Boolean(session.peerMessaging)) ||
         prior.requestedModelId !== input.modelId ||
         (input.sessionId && input.sessionId !== session.id) ||
         (input.provider && input.provider !== session.provider) ||
@@ -244,6 +251,8 @@ export class AcpManager {
     let session: AcpSession;
     if (input.sessionId) {
       session = this.session(input.sessionId, identity);
+      if (input.peerMessaging !== undefined && input.peerMessaging !== Boolean(session.peerMessaging))
+        throw new Error("Peer tooling must be selected when creating a new session");
       if (session.activeRunId)
         throw new Error("This ACP session already has a task in progress");
       if (input.provider && input.provider !== session.provider)
@@ -269,6 +278,7 @@ export class AcpManager {
       session = {
         id: randomUUID(),
         provider: input.provider,
+        peerMessaging: input.peerMessaging ?? false,
         cwd,
         identity,
         title: input.title ?? input.task.slice(0, 80),
@@ -411,7 +421,13 @@ export class AcpManager {
       throw new Error("Provider does not support restoring this session");
     const result = await connection.call(method, {
       cwd: s.cwd,
-      mcpServers: [],
+      mcpServers: this.peerGatewayUrl && s.peerMessaging ? [{
+        name: "gateway-peers", command: process.execPath,
+        args: existsSync(fileURLToPath(new URL("./peer-client.js", import.meta.url)))
+          ? [fileURLToPath(new URL("./peer-client.js", import.meta.url))]
+          : ["--import", import.meta.resolve("tsx"), fileURLToPath(new URL("./peer-client.ts", import.meta.url))],
+        env: [{ name: "OAB_PEER_URL", value: this.peerGatewayUrl }, { name: "OAB_PEER_TOKEN", value: this.peers.issueToken(id) }],
+      }] : [],
       ...(s.nativeSessionId ? { sessionId: s.nativeSessionId } : {}),
     });
     const latest = this.session(id);
@@ -713,6 +729,7 @@ export class AcpManager {
     return s;
   }
   private dispose(id: string) {
+    this.peers.stop(id);
     const rt = this.runtimes.get(id);
     if (!rt) return;
     this.runtimes.delete(id);
@@ -724,6 +741,8 @@ export class AcpManager {
     rt.connection.close();
   }
   stop(id: string, identity?: string) {
+    this.session(id, identity);
+    this.peers.stop(id);
     const s = this.session(id, identity);
     const rt = this.runtimes.get(id);
     if (s.nativeSessionId)

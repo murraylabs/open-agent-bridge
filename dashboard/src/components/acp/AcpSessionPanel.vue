@@ -18,6 +18,7 @@
         <details :key="store.detail.session.id" class="acp-summary">
           <summary>Session details</summary>
           <p v-if="store.detail.session.modelId">Model: {{ modelName(store.detail.session) }} <code>{{ store.detail.session.modelId }}</code>{{ store.detail.session.selectedModelId === store.detail.session.modelId ? ' · selected for this session' : '' }}</p>
+          <p>Peer tools: {{ !store.detail.session.peerMessaging ? "off" : store.detail.session.peerMessagingAvailable ? "connected · master grant required" : "not connected by provider" }}</p>
           <p>Workspace: {{ store.detail.session.cwd }}</p>
           <p>Session: <code>{{ store.detail.session.id }}</code></p>
           <p>Identity: {{ store.detail.session.identity }}{{ store.detail.session.resumable ? ' · resumable' : '' }}</p>
