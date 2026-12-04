@@ -136,7 +136,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<StartDaemon
   const child = spawn(
     process.execPath,
     [resolveCliEntry(), "registry", "start", "--port", String(port)],
-    { cwd, detached: true, stdio: ["ignore", logFd, logFd] },
+    { cwd, detached: true, windowsHide: true, stdio: ["ignore", logFd, logFd] },
   );
   child.unref();
   if (child.pid) writeDaemonMeta(cwd, { pid: child.pid, port });

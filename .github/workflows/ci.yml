@@ -7,6 +7,19 @@ on:
     branches: [main]
 
 jobs:
+  windows-acp:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run src/__tests__/acp-command.test.ts src/__tests__/acp-transport.test.ts src/__tests__/cli-runtime.test.ts --maxWorkers=2
+
   build-and-test:
     runs-on: ubuntu-latest
     steps:
