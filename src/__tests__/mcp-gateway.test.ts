@@ -32,7 +32,7 @@ it("exposes only gateway tools and tracks independent MCP callers through shutdo
   expect((await clients[1].listTools()).tools.length).toBe(11);
  } finally {
   await Promise.all(clients.map(c=>c.close()));
-  ws.clients.forEach(socket=>socket.terminate());await new Promise<void>(r=>ws.close(()=>r()));
+  ws.clients.forEach(socket=>{ socket.terminate(); });await new Promise<void>(r=>ws.close(()=>r()));
   server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));rmSync(home,{recursive:true,force:true});
  }
 },60000);

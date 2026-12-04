@@ -6,21 +6,27 @@ A local gateway that lets a master agent delegate work to ACP subagents and lets
 
 ## Start
 
-Requires Node.js 22+ and pnpm.
+Requires Node.js 22.21.1+ (or a newer LTS). Install the prebuilt release with npm; no checkout, pnpm or build step is needed:
+
+```bash
+npm install -g https://github.com/murraylabs/open-agent-bridge/releases/download/v0.2.0/open-agent-bridge-0.2.0.tgz
+open-agent-bridge registry start --port 4999
+```
+
+Open [the dashboard](http://localhost:4999/dashboard/). Keep this command running in your terminal, or use `registry start --daemon`. `registry stop` stops a daemon started by the bridge. `oab` is a shorter alias for `open-agent-bridge`.
+
+The release includes the dashboard. Provider CLIs/adapters are installed separately (see below). Credentials and history remain in `~/.open-agent-bridge`, outside the installed package. Updating the package does not delete them. Stop your gateway before upgrading, then run the install command for the new release and restart it.
+
+The package is distributed through GitHub releases; it is not yet published to the npm registry by name.
+
+### Build from source
+
+Contributors also need pnpm:
 
 ```bash
 pnpm install
 pnpm build:all
 node dist/cli/index.js registry start --port 4999
-```
-
-Open [the dashboard](http://localhost:4999/dashboard/). Keep this command running in your terminal, or use `registry start --daemon`. `registry stop` stops a daemon started by the bridge.
-
-To install the built CLI on PATH:
-
-```bash
-npm install -g .
-open-agent-bridge registry start --port 4999
 ```
 
 ## Connect a master agent
