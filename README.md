@@ -1185,6 +1185,20 @@ open-agent-bridge registry start --port 4999
 
 [OpenCode](https://opencode.ai/docs/cli/acp) supports ACP directly; run `opencode auth login` first if needed. [Pi uses the community pi-acp adapter](https://github.com/svkozak/pi-acp), which launches `pi --mode rpc` and reuses Pi settings and credentials. The pinned adapter requires Pi 0.81.0+. Configure Pi providers through `pi` (use `/login` for OAuth) before delegating. If it reports authentication required, complete that setup first. Both commands must be on the gateway process’s PATH. Use `acp_models(provider="pi", cwd="/absolute/project/path")` or `provider="opencode"` to discover their models. These ACP providers are separate from the live-client messaging plugins.
 
+The CLI automatically loads `~/.open-agent-bridge/.env` at startup, including when starting the registry in the background. Store shared provider keys there, outside your project repository:
+
+```dotenv
+OPENROUTER_API_KEY=your-full-key
+```
+
+On Linux/macOS, restrict access with `chmod 600 ~/.open-agent-bridge/.env`. The file is optional. Existing environment variables take precedence, including values supplied with Node's explicit `--env-file` option. The CLI does not automatically load a project-local `.env`. ACP subprocesses inherit the gateway environment; each provider uses the variables it supports. Restart the gateway after editing this file—an already-running gateway keeps its existing environment. No `--env-file` flag is needed for the default file:
+
+```bash
+open-agent-bridge registry start --port 4999
+# From a source checkout:
+node dist/cli/index.js registry start --port 4999
+```
+
 Reload the master's MCP connection after upgrading the bridge. The workflow is:
 
 1. `acp_delegate(provider="claude", cwd="/absolute/project/path", task="Review the parser", requestId="review-parser-1")` returns a durable `session.id` and `run.id`. Providers are `claude`, `codex`, `antigravity`, `pi`, and `opencode`.
