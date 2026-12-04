@@ -72,10 +72,20 @@ export class AcpTransport implements AcpConnection {
     });
     this.child.stdin.on("error", (e) => this.fail(e));
     this.child.on("error", (e) => this.fail(e));
-    // 'close' follows stdio draining, so the final stderr chunk is available.
-    this.child.on("close", (code, signal) =>
-      this.fail(new Error(`ACP process exited (${signal ?? code})`)),
-    );
+    // Allow final stderr to drain, but descendants may keep inherited pipes open.
+    let exitTimer: NodeJS.Timeout | undefined;
+    let exitReported = false;
+    const reportExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exitReported) return;
+      exitReported = true;
+      clearTimeout(exitTimer);
+      this.fail(new Error(`ACP process exited (${signal ?? code})`));
+    };
+    this.child.on("exit", (code, signal) => {
+      exitTimer = setTimeout(() => reportExit(code, signal), 250);
+      exitTimer.unref();
+    });
+    this.child.on("close", reportExit);
   }
   private send(message: unknown) {
     if (this.closed) throw new Error("ACP connection is closed");
