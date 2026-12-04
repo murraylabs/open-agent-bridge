@@ -5,7 +5,7 @@
       <header class="connections-heading">
         <div>
           <h1>Connections</h1>
-          <p>Connect your existing AI clients. Sign in with each client; credentials stay there.</p>
+          <p>Set up gateway subagents and connect your existing AI clients.</p>
         </div>
         <button class="btn-ghost" :disabled="busy" @click="refresh">{{ loading ? 'Checking…' : 'Refresh status' }}</button>
       </header>
@@ -17,6 +17,15 @@
         <span class="environment-note">Checks run here. Windows and WSL logins may differ.</span>
       </div>
       <p v-else-if="loading" role="status">Checking installed clients and sign-in status…</p>
+
+      <div class="connection-tabs" role="tablist" aria-label="Connection role" @keydown="switchTabKey">
+        <button id="subagents-tab" role="tab" :aria-selected="tab === 'subagents'" :tabindex="tab === 'subagents' ? 0 : -1" aria-controls="subagents-panel" @click="selectTab('subagents')">Subagents · gateway calls them</button>
+        <button id="callers-tab" role="tab" :aria-selected="tab === 'callers'" :tabindex="tab === 'callers' ? 0 : -1" aria-controls="callers-panel" @click="selectTab('callers')">Callers · they call the bridge</button>
+      </div>
+      <section v-show="tab === 'subagents'" id="subagents-panel" role="tabpanel" aria-labelledby="subagents-tab"><AcpConnections :project-path="snapshot?.projectPath" /></section>
+      <section v-show="tab === 'callers'" id="callers-panel" role="tabpanel" aria-labelledby="callers-tab">
+      <h2>Callers</h2>
+      <p>The same client can be a caller and a subagent. These connections let interactive clients use bridge tools and receive messages.</p>
 
       <div v-if="snapshot" class="connections-grid" :aria-busy="busy">
         <article v-for="client in snapshot.clients" :key="client.id" class="connection-card" :class="{ 'connection-card--paused': !client.monitored }">
@@ -46,6 +55,7 @@
         <template v-if="guide.mode === 'login'">
           <p>Run this in a <strong>{{ snapshot?.environment }}</strong> terminal. Complete the client’s sign-in flow, then recheck below. No password or token is entered into this dashboard.</p>
           <div class="command-row"><code>{{ guide.client.loginCommand }}</code><button class="btn-ghost" @click="copy(guide.client.loginCommand)">{{ copied ? 'Copied' : 'Copy command' }}</button></div>
+          <p v-if="guide.client.id === 'pi'" class="setup-hint">Use <code>/login</code> inside Pi, or configure its provider API key in the terminal environment.</p>
           <p v-if="guide.client.id === 'codex'" class="setup-hint">If a browser cannot open, run <code>codex login --device-auth</code> instead.</p>
           <p v-if="guide.client.id === 'antigravity'" class="setup-hint">Antigravity handles sign-in in its own interactive session. This dashboard cannot verify its login independently.</p>
           <button class="btn-primary" :disabled="busy" @click="refresh">I’ve signed in — recheck</button>
@@ -54,7 +64,11 @@
           <p>This adds the bridge to <strong>{{ guide.client.name }}</strong>. Existing entries and other servers are preserved.</p>
           <p class="setup-scope">Changes apply to: <code>{{ guide.client.setupScope }}</code></p>
           <p>{{ guide.client.setupHint }}</p>
-          <button class="btn-primary" :disabled="busy" @click="setup(guide.client)">{{ working ? 'Setting up…' : 'Connect client' }}</button>
+          <template v-if="guide.client.setupCommand">
+            <div class="command-row"><code>{{ guide.client.setupCommand }}</code><button class="btn-ghost" @click="copy(guide.client.setupCommand)">{{ copied ? 'Copied' : 'Copy command' }}</button></div>
+            <button class="btn-primary" :disabled="busy" @click="refresh">I’ve installed it — recheck</button>
+          </template>
+          <button v-else class="btn-primary" :disabled="busy" @click="setup(guide.client)">{{ working ? 'Setting up…' : 'Connect client' }}</button>
         </template>
       </section>
 
@@ -62,14 +76,25 @@
         <p>Preferences: <code>{{ snapshot.settingsPath }}</code>. Only monitoring choices are stored here. Pausing monitoring does not sign out or disconnect a client.</p>
         <p>Google integration uses Antigravity (<code>agy</code>); a dedicated Gemini CLI integration is not available. Connection tests check the live bridge link and do not send a model prompt.</p>
       </footer>
+      </section>
     </main>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import AcpConnections from "@/components/acp/AcpConnections.vue";
 import AppHeader from "@/components/layout/AppHeader.vue";
 import { fetchConnections, connectClient, monitorConnection, testConnection, type ConnectionsSnapshot, type ConnectionStatus, type ConnectionId } from "@/lib/connections-client";
+const tab = ref<"subagents" | "callers">("subagents");
+function selectTab(value: "subagents" | "callers") { tab.value = value; guide.value = null; }
+async function switchTabKey(event: KeyboardEvent) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  selectTab(event.key === "Home" ? "subagents" : event.key === "End" ? "callers" : tab.value === "subagents" ? "callers" : "subagents");
+  await nextTick();
+  document.getElementById(`${tab.value}-tab`)?.focus();
+}
 const snapshot = ref<ConnectionsSnapshot | null>(null);
 const loading = ref(false);
 const working = ref<ConnectionId | null>(null);
@@ -140,6 +165,9 @@ p { margin: 0; color: var(--text-dim); line-height: 1.6; }
 code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
 .environment-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 20px 0; padding: 12px; background: var(--surface-1); border: 1px solid var(--border-dim); border-radius: 4px; font-size: 12px; }
 .environment-note { margin-left: auto; color: var(--text-dim); }
+.connection-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; border-bottom: 1px solid var(--border-mid); padding-bottom: 8px; }
+.connection-tabs button { padding: 10px 14px; border: 1px solid var(--border-mid); background: var(--surface-1); color: var(--text-dim); border-radius: 4px; cursor: pointer; }
+.connection-tabs button[aria-selected=true] { color: var(--heading); border-color: var(--blue); background: var(--surface-2); }
 .connections-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .connection-card { display: flex; flex-direction: column; padding: 18px; border: 1px solid var(--border-mid); border-radius: 4px; background: var(--surface-1); }
 .connection-card--paused { border-style: dashed; }

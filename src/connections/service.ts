@@ -30,6 +30,8 @@ interface Options {
   liveClients?: () => string[];
 }
 const definitions = {
+  pi: { name: "Pi", provider: "Multiple providers", bin: "pi", login: "pi", launch: "pi" },
+  opencode: { name: "OpenCode", provider: "Multiple providers", bin: "opencode", login: "opencode auth login", launch: "opencode" },
   codex: { name: "Codex", provider: "OpenAI", bin: "codex", login: "codex login", launch: "codex" },
   claude: { name: "Claude Code", provider: "Anthropic", bin: "claude", login: "claude auth login", launch: "claude" },
   antigravity: { name: "Antigravity", provider: "Google", bin: "agy", login: "agy", launch: "agy" },
@@ -45,6 +47,7 @@ function json(text: string): unknown {
 export class ConnectionsService {
   readonly settingsPath: string;
   readonly projectPath: string;
+  private readonly home: string;
   private readonly run: CommandRunner;
   private readonly findBinary: (name: string) => string | null;
   private readonly cliEntry: string;
@@ -55,7 +58,8 @@ export class ConnectionsService {
   private inspections = new Map<ConnectionId, Promise<ConnectionStatus>>();
 
   constructor(options: Options = {}) {
-    this.settingsPath = join(options.home ?? homedir(), ".open-agent-bridge", "config.json");
+    this.home = options.home ?? homedir();
+    this.settingsPath = join(this.home, ".open-agent-bridge", "config.json");
     this.projectPath = resolve(options.projectPath ?? process.cwd());
     this.run = options.run ?? runConnectionCommand;
     this.findBinary = options.findBinary ?? whichBinary;
@@ -103,11 +107,25 @@ export class ConnectionsService {
       status.setupAvailable = false;
       return status;
     }
-    const aliases = id === "claude" ? ["claude", "claude-code"] : id === "codex" ? ["codex", "codex-cli"] : ["antigravity", "antigravity-cli", "agy"];
+    const aliases = id === "claude" ? ["claude", "claude-code"] : id === "codex" ? ["codex", "codex-cli"] : id === "antigravity" ? ["antigravity", "antigravity-cli", "agy"] : [id];
     status.liveSessions = this.liveClients().filter((name) => aliases.includes(name.toLowerCase())).length;
     if (!binary) {
       status.authenticationDetail = "Install this client in the environment shown above, then refresh.";
       status.configurationDetail = "Client not installed.";
+      return status;
+    }
+    if (id === "pi" || id === "opencode") {
+      const candidates = id === "pi"
+        ? [join(this.projectPath, ".pi", "extensions", "open-agent-bridge.ts"), join(this.home, ".pi", "agent", "extensions", "open-agent-bridge.ts")]
+        : [join(this.projectPath, ".opencode", "plugins"), join(process.env.XDG_CONFIG_HOME ?? join(this.home, ".config"), "opencode", "plugins")]
+            .flatMap(dir => [join(dir, "agent-bridge.ts"), join(dir, "open-agent-bridge", "index.ts")]);
+      status.configured = candidates.some(path => existsSync(path)) ? "yes" : "no";
+      status.configurationDetail = status.configured === "yes" ? "Bridge integration file found. Test a live session to verify it loads." : "Bridge integration file not found in the project or user installation.";
+      status.authenticationDetail = "Provider sign-in is checked by the client. A detected integration file does not verify model access.";
+      status.setupScope = id === "pi" ? "Pi user extensions (all projects)" : "OpenCode user plugins (all projects)";
+      const quote = (value: string) => "'" + value.replaceAll("'", platform() === "win32" ? "''" : "'\"'\"'") + "'";
+      status.setupCommand = (platform() === "win32" ? "& " : "") + [this.nodePath, this.cliEntry, id, id === "pi" ? "install-extension" : "install-plugin", ...(id === "opencode" ? ["--global"] : [])].map(quote).join(" ");
+      status.setupHint = "Run the install command in your terminal, then restart the client. This installs the bridge integration in your user directory.";
       return status;
     }
     if (id === "claude") {
@@ -184,6 +202,7 @@ export class ConnectionsService {
   }
 
   async connect(id: ConnectionId): Promise<ConnectionStatus> {
+    if (id === "pi" || id === "opencode") throw new Error("Use the setup command shown in Connections, then recheck.");
     if (this.configuring.has(id)) throw new Error("Setup is already running for this client.");
     this.configuring.add(id);
     try {

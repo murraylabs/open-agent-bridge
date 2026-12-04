@@ -1,4 +1,4 @@
-export const CONNECTION_IDS = ["codex", "claude", "antigravity"] as const;
+export const CONNECTION_IDS = ["codex", "claude", "antigravity", "pi", "opencode"] as const;
 export type ConnectionId = (typeof CONNECTION_IDS)[number];
 export type ConnectionCheck = "yes" | "no" | "unknown";
 
@@ -18,6 +18,7 @@ export interface ConnectionStatus {
   setupScope: string;
   setupAvailable: boolean;
   setupHint: string;
+  setupCommand?: string;
 }
 
 export interface ConnectionsSnapshot {
