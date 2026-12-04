@@ -130,6 +130,6 @@ it.each(["pi", "opencode"] as const)("provides caller setup and live verificatio
   const result = await service(baseRun, () => [id]).test(id);
   expect(result.connected).toBe(true);
   expect(result.client.authentication).toBe("unknown");
-  expect(result.client.setupCommand).toContain(id === "pi" ? "install-extension" : "install-plugin");
+  expect(result.client.setupCommand).toContain("config");
   expect(result.client.setupCommand).not.toContain("TOKEN");
 });

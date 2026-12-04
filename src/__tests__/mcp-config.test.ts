@@ -160,3 +160,7 @@ describe("writeMcpConfig", () => {
     expect(cfg.$schema).toBe("x");
   });
 });
+it("preserves an explicit gateway URL in the caller config", () => {
+ const entry=buildMcpServerEntry({mode:"local",registryUrl:"http://localhost:5111"});
+ expect(entry.args.slice(-2)).toEqual(["--registry-url","http://localhost:5111"]);
+});

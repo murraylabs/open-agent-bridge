@@ -10,7 +10,7 @@
       </div>
       <div class="brand-copy">
         <span class="brand-title">open-agent-bridge</span>
-        <span class="brand-subtitle">live orchestration for agents, clients, traces and channels</span>
+        <span class="brand-subtitle">ACP sessions, callers and activity</span>
       </div>
     </div>
 
@@ -20,10 +20,10 @@
         :key="tab.to"
         :to="tab.to"
         class="nav-tab"
-        :class="($route.path === tab.to || (tab.to === '/' && $route.path.startsWith('/agents'))) ? 'nav-tab--active' : ''"
+        :class="$route.path === tab.to ? 'nav-tab--active' : ''"
       >
         {{ tab.label }}
-        <span v-if="tab.to === '/inbox' && pendingCount > 0" class="pending-badge">{{ pendingCount }}</span>
+
       </RouterLink>
     </nav>
 
@@ -48,10 +48,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useRegistryStore } from "@/stores/registry";
-import { fetchChannelConversations } from "@/lib/registry-client";
 
 const $route = useRoute();
 const store = useRegistryStore();
@@ -92,31 +91,11 @@ const statusLabel = computed(() => ({
 
 const registryUrl = computed(() => import.meta.env.VITE_REGISTRY_URL ?? "http://localhost:4999");
 const tabs = [
-  { to: "/", label: "agents" },
-  { to: "/inbox", label: "inbox" },
-  { to: "/plans", label: "plans" },
+  { to: "/", label: "sessions" },
+  { to: "/settings", label: "settings" },
   { to: "/connections", label: "connections" },
 ];
 
-const pendingCount = ref(0);
-
-async function refreshPending() {
-  try {
-    const convs = await fetchChannelConversations({ pending: true });
-    pendingCount.value = convs.filter((c: any) => !c.suppressed).length;
-  } catch {}
-}
-
-let pendingInterval: ReturnType<typeof setInterval> | null = null;
-
-onMounted(() => {
-  void refreshPending();
-  pendingInterval = setInterval(() => { void refreshPending(); }, 10_000);
-});
-
-onUnmounted(() => {
-  if (pendingInterval !== null) clearInterval(pendingInterval);
-});
 </script>
 
 <style scoped>

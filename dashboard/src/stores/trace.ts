@@ -7,17 +7,6 @@ import type { TraceEvent, WsMessage, TaskState, TraceEventKind } from "@/types";
 
 const MAX_EVENTS = 500;
 
-function normalizeClientLabel(value?: string): string | undefined {
-  if (!value) return undefined;
-  const normalized = value.toLowerCase();
-  if (normalized === "claude-code") return "Claude Code";
-  if (normalized === "claude") return "Claude";
-  if (normalized === "codex" || normalized === "codex-cli") return "Codex";
-  if (normalized === "gemini" || normalized === "gemini-cli") return "Gemini";
-  if (normalized === "client-dashboard-ui" || normalized === "dashboard-ui") return "Dashboard";
-  return value;
-}
-
 export interface TraceFilters {
   agentId?: string;
   skillId?: string;
@@ -33,7 +22,7 @@ export const useTraceStore = defineStore("trace", () => {
   let unsubscribeRuntime: (() => void) | null = null;
 
   function handleRegistryMessage(msg: WsMessage) {
-    if (msg.type === "task.update") {
+    if (msg.type === "task.update" && msg.data.skillId === "acp") {
       addEvent({
         id: randomUUID(),
         timestamp: [msg.data.timestamp, msg.timestamp].find(
@@ -48,48 +37,6 @@ export const useTraceStore = defineStore("trace", () => {
         clientId: msg.data.clientId,
         clientName: msg.data.clientName,
         expanded: false,
-      });
-    } else if (msg.type === "channel.message") {
-      const meta = msg.data.meta ?? {};
-      const targetClientId = typeof meta.targetClientId === "string" ? meta.targetClientId : msg.data.toAgentId;
-      const targetClientName = typeof meta.targetClientName === "string"
-        ? meta.targetClientName
-        : typeof meta.targetClient === "string"
-          ? meta.targetClient
-          : undefined;
-      addEvent({
-        id: randomUUID(),
-        timestamp: new Date(msg.data.createdAt).toISOString(),
-        agentId: msg.data.fromAgentId,
-        agentName: msg.data.fromAgentName ?? msg.data.fromAgentId,
-        taskId: msg.data.taskId ?? msg.data.messageId,
-        state: msg.data.expectsResponse ? "input-required" : "working",
-        payload: msg.data,
-        expanded: false,
-        kind: "channel-message",
-        conversationId: msg.data.conversationId,
-        messageId: msg.data.messageId,
-        replyTo: msg.data.replyTo,
-        direction: msg.data.toAgentId ? "outgoing" : "incoming",
-        clientId: targetClientId,
-        clientName: typeof meta.targetProject === "string" ? meta.targetProject : undefined,
-        clientLabel: normalizeClientLabel(targetClientName),
-      });
-    } else if (msg.type === "channel.ack") {
-      addEvent({
-        id: randomUUID(),
-        timestamp: new Date(msg.data.timestamp).toISOString(),
-        agentId: msg.data.actorId,
-        agentName: msg.data.actorType,
-        taskId: msg.data.messageId,
-        state: msg.data.state === "failed" ? "failed" : msg.data.state === "answered" ? "completed" : "working",
-        payload: msg.data,
-        expanded: false,
-        kind: "channel-ack",
-        conversationId: msg.data.conversationId,
-        messageId: msg.data.messageId,
-        channelState: msg.data.state,
-        clientLabel: normalizeClientLabel(msg.data.actorType === "client" ? msg.data.actorId : undefined),
       });
     }
   }
@@ -130,46 +77,6 @@ export const useTraceStore = defineStore("trace", () => {
     events.value = [];
   }
 
-  function addAgUiEvent(agUiEvent: {
-    type: string;
-    agentId: string;
-    agentName: string;
-    threadId: string;
-    runId: string;
-    stepName?: string;
-    toolCallName?: string;
-    toolCallArgs?: unknown;
-  }) {
-    const kindMap: Record<string, TraceEventKind> = {
-      STEP_STARTED: "ag-ui-step",
-      STEP_FINISHED: "ag-ui-step",
-      TOOL_CALL_START: "ag-ui-tool",
-      TOOL_CALL_END: "ag-ui-tool",
-    };
-    const kind = kindMap[agUiEvent.type] ?? "task";
-    const stateMap: Record<string, TaskState> = {
-      STEP_STARTED: "working",
-      TOOL_CALL_START: "working",
-      STEP_FINISHED: "completed",
-      TOOL_CALL_END: "completed",
-    };
-    const state: TaskState = stateMap[agUiEvent.type] ?? "working";
-    addEvent({
-      id: randomUUID(),
-      timestamp: new Date().toISOString(),
-      agentId: agUiEvent.agentId,
-      agentName: agUiEvent.agentName,
-      taskId: agUiEvent.threadId,
-      state,
-      skillId: agUiEvent.toolCallName ?? agUiEvent.stepName,
-      expanded: false,
-      kind,
-      stepName: agUiEvent.stepName,
-      toolCallName: agUiEvent.toolCallName,
-      toolCallArgs: agUiEvent.toolCallArgs,
-    });
-  }
-
   function destroy() {
     if (unsubscribeRuntime) {
       unsubscribeRuntime();
@@ -194,7 +101,6 @@ export const useTraceStore = defineStore("trace", () => {
     clearFilters,
     toggleExpanded,
     clearEvents,
-    addAgUiEvent,
     destroy,
   };
 });

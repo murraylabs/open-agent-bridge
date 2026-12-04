@@ -19,12 +19,12 @@ export function registerMcpCommand(program: Command): void {
     .command("start")
     .description(
       "Start MCP adapter in stdio mode (used by Claude Code and other MCP clients). " +
-      "Auto-starts an embedded registry and local agent if none are running."
+      "Requires a running gateway."
     )
     .option("--registry-url <url>", "Registry URL", "http://localhost:4999")
     .option("--project <path>", "Project path for client registration (default: cwd)")
-    .option("--identity <id>", "Channel namespace — only sessions sharing it see each other (default: global)")
-    .option("--no-auto", "Disable auto-start of registry (require manual setup)")
+    .option("--identity <id>", "Session namespace (default: global)")
+    .option("--no-auto", "Compatibility flag; a running gateway is always required")
     .action(async (options) => {
       const bridge = new McpAgentBridge({
         registryUrl: options.registryUrl,
@@ -35,26 +35,12 @@ export function registerMcpCommand(program: Command): void {
       await bridge.start("stdio");
     });
 
-  // ── mcp server ────────────────────────────────────────────────────────────
-  mcp
-    .command("server")
-    .description("Start MCP adapter as an HTTP/SSE server (for remote MCP clients)")
-    .option("-p, --port <number>", "HTTP port", "6000")
-    .option("--registry-url <url>", "Registry URL", "http://localhost:4999")
-    .action(async (options) => {
-      const bridge = new McpAgentBridge({
-        registryUrl: options.registryUrl,
-      });
-      console.error(chalk.cyan("[MCP Server] Starting HTTP/SSE MCP server..."));
-      await bridge.start("http", parseInt(options.port));
-    });
-
   // ── mcp config ────────────────────────────────────────────────────────────
   mcp
     .command("config")
     .description("Print or write the .mcp.json entry that adds open-agent-bridge to an MCP client")
     .option("--write", "Write (and merge into) .mcp.json in the current directory")
-    .option("--identity <id>", "Channel namespace to bake into the config (default: global)")
+    .option("--identity <id>", "Session namespace to bake into the config (default: global)")
     .option("--global", "Use the globally-installed binary by name (open-agent-bridge)")
     .option("--local", "Use node + the resolved dist path (no global install needed)")
     .action(async (options) => {
@@ -94,32 +80,8 @@ export function registerMcpCommand(program: Command): void {
       const client = new RegistryClient(options.registryUrl);
 
       try {
-        const agents = await client.listAgents({ healthy: true });
-
-        if (agents.length === 0) {
-          console.log(chalk.yellow("No healthy agents found. Start agents with: open-agent-bridge start <path>"));
-          return;
-        }
-
-        console.log(chalk.bold(`\n${agents.length} agent(s) connected — MCP tools registered:\n`));
-
-        const tools = ["list_agents", "message_client_session", "reply", "channel_inbox"];
-        console.log(chalk.cyan("  Channel tools:"));
-        for (const t of tools) console.log(`    • ${t}`);
-        console.log();
-
-        for (const agent of agents) {
-          if (agent.entryType === "client") continue;
-          console.log(chalk.cyan(`  Agent: ${agent.name}`) + chalk.dim(` (${agent.projectPath})`));
-          for (const skill of agent.card.skills) {
-            console.log(`    • skill: ${skill.id} — ${skill.description}`);
-          }
-          console.log();
-        }
-
-        console.log(chalk.bold("To connect Claude Code:"));
-        console.log(chalk.dim("  open-agent-bridge mcp config --write  # writes .mcp.json"));
-        console.log(chalk.dim("  open-agent-bridge mcp start           # or run directly"));
+        await client.health();
+        console.log("Gateway available. MCP tools: acp_models, acp_delegate, acp_sessions, acp_session, acp_wait, acp_stop, acp_permission.");
       } catch {
         console.error(chalk.red("Registry not available. Start it with: open-agent-bridge registry start"));
         process.exit(1);
