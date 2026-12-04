@@ -38,6 +38,17 @@ it("includes opt-in diagnostics when a request times out", async () => {
   const h = make(`process.stdin.on('data',()=>process.stderr.write('waiting for provider'));`);
   await expect(h.transport.call("initialize", {}, 1000)).rejects.toThrow(/initialize timed out[\s\S]*waiting for provider/);
 });
+it("reports adapter exit even when a descendant keeps stdio open", async () => {
+  const h = make(`import {spawn} from 'node:child_process';process.stdin.once('data',()=>{const child=spawn(process.execPath,['-e','setTimeout(()=>{},10000)'],{stdio:['ignore',process.stdout,process.stderr]});child.unref();process.stdout.write(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{pid:child.pid}})+'\\n',()=>process.exit(1));});`);
+  try {
+    await expect(h.transport.call("initialize", {}, 3000)).rejects.toThrow(/ACP process exited \(1\)/);
+    // The adapter exit is reported before the descendant closes the pipes.
+    expect(h.callbacks.exited).toHaveBeenCalledTimes(1);
+  } finally {
+    const pid = h.callbacks.update.mock.calls[0]?.[0]?.pid;
+    if (pid) { try { process.kill(pid); } catch { /* Already exited. */ } }
+  }
+});
 function make(script: string) {
   const dir = mkdtempSync(join(tmpdir(), "acp-transport-"));
   paths.push(dir);
