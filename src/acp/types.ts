@@ -24,6 +24,8 @@ export interface AcpSession {
   modelId?: string;
   selectedModelId?: string;
   availableModels?: { modelId: string; name: string }[];
+  peerMessaging?: boolean;
+  peerMessagingAvailable?: boolean;
   resumable: boolean;
   state: AcpState;
   createdAt: number;
@@ -128,6 +130,7 @@ export interface AcpDetail {
   activity: AcpActivity[];
 }
 export interface AcpDelegate {
+  peerMessaging?: boolean;
   modelId?: string;
   provider?: AcpProvider;
   cwd?: string;
