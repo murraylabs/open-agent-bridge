@@ -11,7 +11,7 @@ A local gateway that lets a master agent delegate work to ACP subagents and lets
 Requires Node.js 22.21.1+ (or a newer LTS). Install the prebuilt release with npm; no checkout, pnpm or build step is needed:
 
 ```bash
-npm install -g https://github.com/murraylabs/open-agent-bridge/releases/download/v0.2.0/open-agent-bridge-0.2.0.tgz
+npm install -g @murraylabs/open-agent-bridge
 open-agent-bridge registry start --port 4999
 ```
 
@@ -19,7 +19,7 @@ Open [the dashboard](http://localhost:4999/dashboard/). Keep this command runnin
 
 The release includes the dashboard. Provider CLIs/adapters are installed separately (see below). Credentials and history remain in `~/.open-agent-bridge`, outside the installed package. Updating the package does not delete them. Stop your gateway before upgrading, then run the install command for the new release and restart it.
 
-The existing v0.2.0 GitHub release above remains available under its original unscoped package name. Future npm publication uses `@murraylabs/open-agent-bridge` to distinguish this fork from upstream. It is not yet published to the npm registry; once published, the install command will be `npm install -g @murraylabs/open-agent-bridge`. The CLI commands remain `open-agent-bridge` and `oab`.
+The public npm package is [@murraylabs/open-agent-bridge](https://www.npmjs.com/package/@murraylabs/open-agent-bridge), scoped to distinguish this fork from upstream. The CLI commands remain `open-agent-bridge` and `oab`. The original unscoped v0.2.0 tarball remains available in [GitHub releases](https://github.com/murraylabs/open-agent-bridge/releases/tag/v0.2.0).
 
 ### Build from source
 
