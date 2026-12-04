@@ -130,6 +130,31 @@ Reload your master's MCP connection after upgrading. Replace old plugin-based ca
 
 The channel routing/storage modules remain available internally while controlled peer messaging settles. The old unrestricted messaging API is not the authorization path for ACP peers.
 
+## Windows ACP troubleshooting
+
+The bridge resolves the npm-installed `codex-acp`, `claude-agent-acp` and
+`pi-acp` entry points from PATH and launches them directly with Node, without a
+shell. Global npm and local `node_modules/.bin` layouts are supported. Native
+executables and Linux/macOS command launching are preserved. Restart the gateway
+after installing adapters or changing PATH.
+
+Bridge-launched adapters and background registry processes use `windowsHide`.
+This does not control subprocesses launched by adapters themselves; those adapters
+must also hide their Windows child processes.
+
+For a stalled or crashing adapter, optionally set `OAB_ACP_INCLUDE_STDERR=1` in
+the **gateway's** environment and restart it before a new diagnostic run. Transport
+errors and request timeouts then include the last 8192 characters of adapter stderr.
+This is off by default: stderr can contain credentials or private content, and error
+text is persisted in session history and visible to clients. Review it before sharing.
+Stdout remains reserved for ACP, and enabling diagnostics does not replay old runs.
+
+Model discovery only verifies the adapter handshake. Check an actual response too.
+Expired Claude OAuth sessions require signing in in the Windows environment; Pi
+provider quota errors require an available model/quota. Some Pi adapter versions
+translate provider errors into ACP `end_turn`, so a completed turn alone is not proof
+of a successful response. The bridge cannot recover errors suppressed by an adapter.
+
 ## Development
 
 ```bash

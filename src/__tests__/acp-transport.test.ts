@@ -3,12 +3,40 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
 import { AcpTransport } from "../acp/transport.js";
+import { spawn } from "node:child_process";
+vi.mock("node:child_process", { spy: true });
 const paths: string[] = [];
 const transports: AcpTransport[] = [];
-afterEach(() => {
+afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const transport of transports.splice(0)) transport.close();
   for (const path of paths.splice(0))
-    rmSync(path, { recursive: true, force: true });
+    await vi.waitFor(() => rmSync(path, { recursive: true, force: true }));
+});
+it("hides adapter consoles without enabling a shell", async () => {
+  const h = make(`process.stdin.once('data',()=>{process.stdin.destroy();});`);
+  expect(spawn).toHaveBeenLastCalledWith(process.execPath, expect.any(Array), expect.objectContaining({ windowsHide: true, stdio: "pipe", detached: process.platform !== "win32" }));
+  const options = vi.mocked(spawn).mock.calls.at(-1)?.[2];
+  expect(options?.shell).toBeUndefined();
+  await expect(h.transport.call("initialize", {})).rejects.toThrow(/exited/);
+});
+it("keeps stderr out of errors by default", async () => {
+  vi.stubEnv("OAB_ACP_INCLUDE_STDERR", "0");
+  const h = make(`process.stdin.once('data',()=>{process.stderr.write('private diagnostic');process.exitCode=1;process.stdin.destroy();});`);
+  await expect(h.transport.call("initialize", {})).rejects.toThrow(/^ACP process exited \(1\)$/);
+});
+it("includes a bounded stderr tail on exit when explicitly enabled", async () => {
+  vi.stubEnv("OAB_ACP_INCLUDE_STDERR", "1");
+  const h = make(`process.stdin.once('data',()=>{process.stderr.write('discarded-prefix'+'x'.repeat(9000)+'quota exhausted',()=>{process.exitCode=1;process.stdin.destroy();});});`);
+  const error = await h.transport.call("initialize", {}).catch((error: Error) => error);
+  expect(error.message).toContain("quota exhausted");
+  expect(error.message).not.toContain("discarded-prefix");
+  expect(error.message.length).toBeLessThan(8300);
+});
+it("includes opt-in diagnostics when a request times out", async () => {
+  vi.stubEnv("OAB_ACP_INCLUDE_STDERR", "1");
+  const h = make(`process.stdin.on('data',()=>process.stderr.write('waiting for provider'));`);
+  await expect(h.transport.call("initialize", {}, 1000)).rejects.toThrow(/initialize timed out[\s\S]*waiting for provider/);
 });
 function make(script: string) {
   const dir = mkdtempSync(join(tmpdir(), "acp-transport-"));

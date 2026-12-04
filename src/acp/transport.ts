@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { resolveAcpCommand } from "./command.js";
 
 export interface AcpConnection {
   call(method: string, params: unknown, timeout?: number): Promise<any>;
@@ -10,7 +11,7 @@ export type AcpCallbacks = {
   permission: (params: any) => Promise<unknown>;
   exited: (error: Error) => void;
 };
-/** One ACP stdio connection. stdout is protocol-only; stderr never reaches the UI. */
+/** One ACP stdio connection. stdout is protocol-only; stderr diagnostics are opt-in. */
 export class AcpTransport implements AcpConnection {
   private child: ChildProcessWithoutNullStreams;
   private nextId = 0;
@@ -23,6 +24,8 @@ export class AcpTransport implements AcpConnection {
     }
   >();
   private closed = false;
+  private stderrTail = "";
+  private includeStderr = process.env.OAB_ACP_INCLUDE_STDERR === "1";
   constructor(
     command: string,
     args: string[],
@@ -32,11 +35,13 @@ export class AcpTransport implements AcpConnection {
     const env = { ...process.env };
     delete env.CLAUDE_CODE_MESSAGING_SOCKET;
     delete env.CLAUDE_CODE_MESSAGING_TOKEN;
-    this.child = spawn(command, args, {
+    const [executable, launchArgs] = resolveAcpCommand(command, args);
+    this.child = spawn(executable, launchArgs, {
       cwd,
       env,
       stdio: "pipe",
       detached: process.platform !== "win32",
+      windowsHide: true,
     });
     let buffer = "";
     this.child.stdout.setEncoding("utf8");
@@ -61,10 +66,14 @@ export class AcpTransport implements AcpConnection {
         }
       }
     });
-    this.child.stderr.resume();
+    this.child.stderr.setEncoding("utf8");
+    this.child.stderr.on("data", (chunk: string) => {
+      if (this.includeStderr) this.stderrTail = (this.stderrTail + chunk).slice(-8192);
+    });
     this.child.stdin.on("error", (e) => this.fail(e));
     this.child.on("error", (e) => this.fail(e));
-    this.child.on("exit", (code, signal) =>
+    // 'close' follows stdio draining, so the final stderr chunk is available.
+    this.child.on("close", (code, signal) =>
       this.fail(new Error(`ACP process exited (${signal ?? code})`)),
     );
   }
@@ -118,7 +127,7 @@ export class AcpTransport implements AcpConnection {
       const id = ++this.nextId;
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`${method} timed out`));
+        reject(this.diagnosticError(new Error(`${method} timed out`)));
       }, timeout);
       this.pending.set(id, { resolve, reject, timer });
       try {
@@ -133,7 +142,12 @@ export class AcpTransport implements AcpConnection {
   notify(method: string, params: unknown) {
     if (!this.closed) this.send({ jsonrpc: "2.0", method, params });
   }
+  private diagnosticError(error: Error): Error {
+    const tail = this.stderrTail.trim();
+    return tail ? new Error(`${error.message}\nAdapter stderr (last 8192 characters):\n${tail}`) : error;
+  }
   private fail(error: Error) {
+    error = this.diagnosticError(error);
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(error);
