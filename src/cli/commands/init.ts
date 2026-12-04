@@ -29,7 +29,7 @@ export function registerInitCommand(program: Command): void {
     .command("init")
     .description("Set up open-agent-bridge for a project — writes .mcp.json, starts the registry, prints next steps")
     .option("--identity <id>", "Channel namespace (default: global)")
-    .option("--client <name>", "Client to set up (claude|codex|opencode|antigravity|pi); repeatable or comma-separated", collectClient, [])
+    .option("--client <name>", "Client to set up (claude|codex|opencode|antigravity|pi|devin); repeatable or comma-separated", collectClient, [])
     .option("--project <path>", "Project path (default: cwd)")
     .option("-p, --port <number>", "Registry port", String(DEFAULT_REGISTRY_PORT))
     .option("--mode <mode>", "MCP command mode: linked|local (default: auto)")
@@ -65,6 +65,7 @@ export function registerInitCommand(program: Command): void {
                   { value: "opencode", label: "OpenCode" },
                   { value: "antigravity", label: "Antigravity (agy)" },
                   { value: "pi", label: "pi" },
+                  { value: "devin", label: "Devin" },
                 ],
                 initialValues: clients.length ? clients : ["claude"],
                 required: true,
@@ -126,8 +127,8 @@ export function registerInitCommand(program: Command): void {
             else warn(`${path} already declares ${MCP_SERVER_NAME} — left as is; check its AGENT_BRIDGE_IDENTITY`);
           }
         }
-        if (["pi", "opencode", "antigravity"].includes(client)) {
-          ok(`${client}: import the MCP entry from .mcp.json into your client's MCP configuration. Pi requires an MCP-capable extension.`);
+        if (["pi", "opencode", "antigravity", "devin"].includes(client)) {
+          ok(`${client}: import the MCP entry from .mcp.json into your client's MCP configuration.${client === "pi" ? " Pi requires an MCP-capable extension." : ""}`);
         }
       }
 
@@ -141,6 +142,7 @@ export function registerInitCommand(program: Command): void {
         lines.push(`Codex:        ${chalk.cyan("codex")}   ${chalk.dim(`(MCP caller)`)}`);
       if (clients.includes("opencode")) lines.push(`OpenCode:     ${chalk.cyan("opencode")}  ${chalk.dim("(configure MCP from .mcp.json)")}`);
       if (clients.includes("antigravity")) lines.push(`Antigravity:  ${chalk.cyan("agy")}       ${chalk.dim("(configure MCP from .mcp.json)")}`);
+      if (clients.includes("devin")) lines.push(`Devin:        ${chalk.cyan("devin")}  ${chalk.dim("(configure MCP from .mcp.json)")}`);
       if (clients.includes("pi")) lines.push(`pi:           ${chalk.cyan("pi")}`);
       lines.push(`Status:       ${chalk.cyan("oab status")}`);
       lines.push(`Stop hub:     ${chalk.cyan("oab down")}`);

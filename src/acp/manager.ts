@@ -23,6 +23,7 @@ import type {
 } from "./types.js";
 
 const commands: Record<AcpProvider, [string, string[]]> = {
+  devin: ["devin", ["acp"]],
   pi: ["pi-acp", []],
   opencode: ["opencode", ["acp"]],
   codex: ["codex-acp", []],
@@ -115,6 +116,7 @@ function buildRunResult(run: AcpRun, session: AcpSession): AcpRunResult {
 export class AcpManager {
   private runtimes = new Map<string, Runtime>();
   private closing = false;
+  private modelChecks = new Set<AcpConnection>();
   private executions = new Set<Promise<void>>();
   private coverageStart: number;
   private coverageTimer: NodeJS.Timeout;
@@ -489,13 +491,19 @@ export class AcpManager {
     latest.selectedModelId = modelId;
     this.record(latest, "model", `Model: ${modelId}`, this.store.run(latest.activeRunId));
   }
-  async models(provider: AcpProvider, cwd: string) {
+  async models(provider: AcpProvider, cwd: string, signal?: AbortSignal) {
+    if (this.closing) throw new Error("ACP manager is closing");
+    signal?.throwIfAborted();
     if (!isAbsolute(cwd) || !statSync(cwd).isDirectory())
       throw new Error("cwd must be an absolute directory");
     const connection = this.factory(provider, realpathSync(cwd), {
       update: () => {}, exited: () => {},
       permission: async () => ({ outcome: { outcome: "cancelled" } }),
     });
+    this.modelChecks.add(connection);
+    const cancel = () => connection.close();
+    signal?.addEventListener("abort", cancel, { once: true });
+    const timeout = setTimeout(cancel, 60_000);
     try {
       const init = await connection.call("initialize", {
         protocolVersion: 1, clientCapabilities: {},
@@ -506,7 +514,12 @@ export class AcpManager {
       const state: Pick<AcpSession, "modelId" | "availableModels"> = {};
       this.captureModels(state, { connection, ready: false }, result);
       return { provider, modelId: state.modelId, availableModels: state.availableModels ?? [] };
-    } finally { connection.close(); }
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", cancel);
+      this.modelChecks.delete(connection);
+      connection.close();
+    }
   }
   private mergeToolUpdate(
     rt: Runtime,
@@ -785,6 +798,8 @@ export class AcpManager {
     if (this.closing) return;
     this.closing = true;
     clearInterval(this.coverageTimer);
+    for (const connection of this.modelChecks) connection.close();
+    this.modelChecks.clear();
     for (const id of [...this.runtimes.keys()]) this.stop(id);
     await Promise.allSettled([...this.executions]);
     this.store.updateCoverage(this.coverageStart, Date.now());

@@ -30,7 +30,7 @@
       <div v-if="snapshot" class="connections-grid" :aria-busy="busy">
         <article v-for="client in snapshot.clients" :key="client.id" class="connection-card" :class="{ 'connection-card--paused': !client.monitored }">
           <header class="connection-card-header">
-            <div><span class="provider-label">{{ client.provider }}</span><h2>{{ client.name }}</h2></div>
+            <div class="client-heading"><ProviderIcon :provider="client.id" /><div><span class="provider-label">{{ client.provider }}</span><h2>{{ client.name }}</h2></div></div>
             <label class="monitor-toggle"><input type="checkbox" :checked="client.monitored" :disabled="busy" @change="toggle(client, ($event.target as HTMLInputElement).checked)" /> Monitor</label>
           </header>
           <div class="connection-state" :class="{ 'connection-state--live': client.liveSessions > 0 }">{{ state(client) }}</div>
@@ -83,6 +83,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import ProviderIcon from "@/components/connections/ProviderIcon.vue";
 import AcpConnections from "@/components/acp/AcpConnections.vue";
 import AppHeader from "@/components/layout/AppHeader.vue";
 import { fetchConnections, connectClient, monitorConnection, testConnection, type ConnectionsSnapshot, type ConnectionStatus, type ConnectionId } from "@/lib/connections-client";
@@ -171,6 +172,8 @@ code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; 
 .connections-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .connection-card { display: flex; flex-direction: column; padding: 18px; border: 1px solid var(--border-mid); border-radius: 4px; background: var(--surface-1); }
 .connection-card--paused { border-style: dashed; }
+.client-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.client-heading h2 { margin-bottom: 0; }
 .provider-label { display: block; color: var(--text-dim); font-size: 12px; margin-bottom: 4px; }
 .monitor-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
 input[type=checkbox] { accent-color: var(--blue); }

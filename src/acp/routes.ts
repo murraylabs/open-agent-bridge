@@ -103,8 +103,15 @@ export function acpRouter(manager: () => AcpManager): Router {
       cwd: z.string().min(1).max(4096),
     }).strict().safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: "Invalid model discovery request" }); return; }
-    try { res.json(await manager().models(parsed.data.provider, parsed.data.cwd)); }
-    catch (e) { res.status(409).json({ error: (e as Error).message }); }
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.on("close", cancel);
+    try {
+      const result = await manager().models(parsed.data.provider, parsed.data.cwd, controller.signal);
+      if (!res.destroyed) res.json(result);
+    } catch (e) {
+      if (!res.destroyed) res.status(409).json({ error: (e as Error).message });
+    } finally { res.off("close", cancel); }
   });
   router.post("/delegate", (req, res) => {
     const parsed = delegateSchema.safeParse(req.body);

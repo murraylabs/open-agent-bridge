@@ -86,7 +86,7 @@ it("rejects unrelated browser origins and missing headers before starting an age
 it("validates model discovery and returns provider metadata", async () => {
   const result = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider: "antigravity", cwd: "/tmp" }) });
   expect(result.status).toBe(200);
-  expect(manager.models).toHaveBeenCalledWith("antigravity", "/tmp");
+  expect(manager.models).toHaveBeenCalledWith("antigravity", "/tmp", expect.any(AbortSignal));
   const invalid = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider: "shell", cwd: "/tmp" }) });
   expect(invalid.status).toBe(400);
 });
@@ -100,12 +100,29 @@ it("scopes GET /acp/activity by X-OAB-Identity when present and allows all when 
   expect(manager.activity).toHaveBeenLastCalledWith(undefined);
 });
 
-it.each(["pi", "opencode"])("accepts %s for delegation and model discovery", async (provider) => {
+it.each(["pi", "opencode", "devin"])("accepts %s for delegation and model discovery", async (provider) => {
   const input = { provider, cwd: "/tmp", task: "hello", requestId: "new-provider" };
   const response = await fetch(base + "/acp/delegate", { method: "POST", headers, body: JSON.stringify(input) });
   expect(response.status).toBe(202);
   expect(manager.delegate).toHaveBeenCalledWith(input, "master");
   const models = await fetch(base + "/acp/models", { method: "POST", headers, body: JSON.stringify({ provider, cwd: "/tmp" }) });
   expect(models.status).toBe(200);
-  expect(manager.models).toHaveBeenCalledWith(provider, "/tmp");
+  expect(manager.models).toHaveBeenCalledWith(provider, "/tmp", expect.any(AbortSignal));
+});
+
+it("cancels model discovery when the HTTP client disconnects", async () => {
+  let signal: AbortSignal | undefined;
+  manager.models.mockImplementationOnce((...args: unknown[]) => new Promise((_, reject) => {
+    signal = args[2] as AbortSignal;
+    signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+  }));
+  const controller = new AbortController();
+  const request = fetch(base + "/acp/models", {
+    method: "POST", headers, body: JSON.stringify({ provider: "devin", cwd: "/tmp" }), signal: controller.signal,
+  });
+  const rejected = expect(request).rejects.toThrow();
+  await vi.waitFor(() => expect(signal).toBeDefined());
+  controller.abort();
+  await rejected;
+  await vi.waitFor(() => expect(signal?.aborted).toBe(true));
 });

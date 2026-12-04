@@ -1,4 +1,4 @@
-export const ACP_PROVIDERS = ["codex", "claude", "antigravity", "pi", "opencode"] as const;
+export const ACP_PROVIDERS = ["codex", "claude", "antigravity", "pi", "opencode", "devin"] as const;
 export type AcpProvider = (typeof ACP_PROVIDERS)[number];
 export type AcpState =
   | "starting"

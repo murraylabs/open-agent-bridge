@@ -29,6 +29,7 @@ interface Options {
   liveClients?: () => string[];
 }
 const definitions = {
+  devin: { name: "Devin", provider: "Cognition", bin: "devin", login: "devin auth login", launch: "devin" },
   pi: { name: "Pi", provider: "Multiple providers", bin: "pi", login: "pi", launch: "pi" },
   opencode: { name: "OpenCode", provider: "Multiple providers", bin: "opencode", login: "opencode auth login", launch: "opencode" },
   codex: { name: "Codex", provider: "OpenAI", bin: "codex", login: "codex login", launch: "codex" },
@@ -98,7 +99,7 @@ export class ConnectionsService {
       authentication: "unknown", authenticationDetail: "Not checked.",
       configured: "unknown", configurationDetail: "Not checked.", liveSessions: 0,
       loginCommand: def.login, launchCommand: def.launch,
-      setupScope: id === "claude" ? join(this.projectPath, ".mcp.json") : id === "codex" ? "Codex user MCP configuration (all projects)" : "Antigravity user plugin store (all projects)",
+      setupScope: id === "claude" ? join(this.projectPath, ".mcp.json") : id === "codex" ? "Codex user MCP configuration (all projects)" : "Your client's MCP server configuration",
       setupAvailable: Boolean(binary), setupHint: "Existing entries are preserved. Restart the client after setup.",
     };
     if (!monitored) {
@@ -113,7 +114,7 @@ export class ConnectionsService {
       status.configurationDetail = "Client not installed.";
       return status;
     }
-    if (id === "pi" || id === "opencode" || id === "antigravity") {
+    if (id === "pi" || id === "opencode" || id === "antigravity" || id === "devin") {
       status.configured = status.liveSessions ? "yes" : "unknown";
       status.configurationDetail = status.liveSessions ? "A gateway MCP caller is connected." : "Import the bridge MCP entry into this client's MCP settings, then restart it and test.";
       status.authenticationDetail = "Provider sign-in is managed by the client. Gateway MCP access does not require a provider login.";
@@ -183,7 +184,7 @@ export class ConnectionsService {
   }
 
   async connect(id: ConnectionId): Promise<ConnectionStatus> {
-    if (id === "pi" || id === "opencode" || id === "antigravity") throw new Error("Use the setup command shown in Connections, then recheck.");
+    if (id === "pi" || id === "opencode" || id === "antigravity" || id === "devin") throw new Error("Use the setup command shown in Connections, then recheck.");
     if (this.configuring.has(id)) throw new Error("Setup is already running for this client.");
     this.configuring.add(id);
     try {

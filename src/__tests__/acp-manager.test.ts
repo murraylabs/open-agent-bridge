@@ -628,3 +628,38 @@ it("keeps peer tooling opt-in and prevents changing it during retries or follow-
  const plain=h.manager.delegate({...task,requestId:"plain-session"},"master");
  expect(plain.session.peerMessaging).toBe(false);
 });
+
+it.each(["initialize", "session/new"])("closes model discovery cancelled during %s", async (stage) => {
+  const controller = new AbortController();
+  let rejectPending: (error: Error) => void = () => {};
+  const closed = vi.fn(() => rejectPending(new Error("closed")));
+  const call = vi.fn(async (method: string) => {
+    if (method === stage) return new Promise((_, reject) => { rejectPending = reject; });
+    return { protocolVersion: 1 };
+  });
+  const manager = new AcpManager(new AcpStore(":memory:"), () => {}, () => ({ call, close: closed, notify: () => {} }));
+  managers.push(manager);
+  const result = manager.models("devin", tmpdir(), controller.signal);
+  const rejected = expect(result).rejects.toThrow("closed");
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith(stage, expect.anything()));
+  controller.abort();
+  expect(closed).toHaveBeenCalled();
+  await rejected;
+});
+
+it("closes pending model discovery on shutdown and rejects checks after closing", async () => {
+  let rejectPending: (error: Error) => void = () => {};
+  const closed = vi.fn(() => rejectPending(new Error("closed")));
+  const factory = vi.fn(() => ({ call: () => new Promise((_, reject) => { rejectPending = reject; }), close: closed, notify: () => {} }));
+  const manager = new AcpManager(new AcpStore(":memory:"), () => {}, factory);
+  managers.push(manager);
+  const controller = new AbortController();
+  controller.abort();
+  await expect(manager.models("devin", tmpdir(), controller.signal)).rejects.toThrow();
+  expect(factory).not.toHaveBeenCalled();
+  const result = expect(manager.models("devin", tmpdir())).rejects.toThrow("closed");
+  await manager.close();
+  await result;
+  expect(closed).toHaveBeenCalled();
+  await expect(manager.models("devin", tmpdir())).rejects.toThrow("closing");
+});

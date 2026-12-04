@@ -1,4 +1,4 @@
-export const CONNECTION_IDS = ["codex", "claude", "antigravity", "pi", "opencode"] as const;
+export const CONNECTION_IDS = ["codex", "claude", "antigravity", "pi", "opencode", "devin"] as const;
 export type ConnectionId = (typeof CONNECTION_IDS)[number];
 export type ConnectionCheck = "yes" | "no" | "unknown";
 

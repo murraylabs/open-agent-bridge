@@ -4,7 +4,7 @@ Maintained by Murray Labs. This is an independent fork of [kevinArgueta96/open-a
 
 A local gateway that lets a master agent delegate work to ACP subagents and lets you watch their sessions in a dashboard.
 
-**MCP caller → gateway → ACP provider.** Supported providers: Codex, Claude Code, Antigravity, Pi and OpenCode. The master owns orchestration; the dashboard shows tasks, responses, activity and permission requests.
+**MCP caller → gateway → ACP provider.** Supported providers: Codex, Claude Code, Antigravity, Pi, OpenCode and Devin. The master owns orchestration; the dashboard shows tasks, responses, activity and permission requests.
 
 ## Start
 
@@ -47,7 +47,7 @@ Configure the caller's MCP client with this stdio server (replace the path with 
 }
 ```
 
-`open-agent-bridge mcp config --local` prints an entry using the installed paths. `mcp config --write --local` merges an entry into `.mcp.json` for clients that read that format. Other clients may use a different configuration shape: import the command, arguments and environment into their MCP settings. Pi needs an MCP-capable extension such as `pi-mcp-adapter`; Pi's ACP adapter is a separate component.
+`open-agent-bridge mcp config --local` prints an entry using the installed paths. `mcp config --write --local` merges an entry into `.mcp.json` for clients that read that format. Other clients may use a different configuration shape: import the command, arguments and environment into their MCP settings. Devin can also be an MCP caller: import the generated entry into its MCP settings (or use `devin mcp add`). Pi needs an MCP-capable extension such as `pi-mcp-adapter`; Pi's ACP adapter is a separate component.
 
 **Connections → Callers** provides setup guidance. Claude and Codex have direct setup actions; other clients receive a copyable configuration command. No live-message injection plugin is required. Restart/reload the caller after configuration. A caller connection check confirms a live MCP registration, not access to a model provider.
 
@@ -63,6 +63,7 @@ Install adapters in the same environment as the gateway:
 | `claude` | `claude-agent-acp` | `npm install -g @agentclientprotocol/claude-agent-acp`, then `claude auth login` |
 | `antigravity` | `agy acp --stdio` | Install Antigravity and sign in through `agy` |
 | `pi` | `pi-acp` | Install Pi, then `npm install -g pi-acp@0.0.35`; configure providers in Pi |
+| `devin` | `devin acp` | Install [Devin CLI](https://docs.devin.ai/cli), then `devin auth login` |
 | `opencode` | `opencode acp` | Install OpenCode, then `opencode auth login` |
 
 [OpenCode supports ACP directly](https://opencode.ai/docs/cli/acp). [Pi uses a community ACP adapter](https://github.com/svkozak/pi-acp); the pinned version requires Pi 0.81.0+. Commands must be on the gateway's PATH. Windows and WSL installations and credentials may differ.
@@ -171,3 +172,5 @@ See [architecture](docs/architecture.md), [CLI reference](docs/cli-reference.md)
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+Provider icons use the MIT-licensed [Lobe Icons](https://github.com/lobehub/lobe-icons) collection. Attribution and licence text are bundled with the dashboard in `THIRD_PARTY_NOTICES.txt`.
