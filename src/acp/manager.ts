@@ -21,6 +21,8 @@ import type {
 } from "./types.js";
 
 const commands: Record<AcpProvider, [string, string[]]> = {
+  pi: ["pi-acp", []],
+  opencode: ["opencode", ["acp"]],
   codex: ["codex-acp", []],
   claude: ["claude-agent-acp", []],
   antigravity: ["agy", ["acp", "--stdio"]],
