@@ -36,7 +36,7 @@
     "express": "^5.2.1",
     "uuid": "^11.0.0",
     "ws": "^8.18.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.11",
