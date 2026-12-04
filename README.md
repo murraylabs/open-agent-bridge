@@ -115,9 +115,11 @@ These are cooperative gateway permissions, **not an OS sandbox**: agents with lo
 
 ## Dashboard and storage
 
-- **Sessions:** resizable session, trace and response panes. Safe Markdown rendering; compact tool activity; actual activity counts, with no decorative animation.
+- **Sessions:** resizable session, trace and response panes. Safe Markdown rendering; a conversation-style activity feed with shared workspace context, agent commentary, compact tool actions and expandable commands, file locations and output; actual activity counts, with no decorative animation.
 - **Connections:** separate Subagents and Callers tabs.
 - **Settings:** credential location and history behavior.
+
+Tool details are stored locally in `~/.open-agent-bridge/acp.sqlite` when providers report them. Text output is capped at 32,768 characters per tool update; identical details are not saved again for status-only updates. New responses retain message boundaries so commentary can appear between tool actions without storing duplicate text. Older sessions remain readable, with combined responses labelled when original message timing is unavailable; output that was not previously recorded cannot be recovered.
 
 ACP sessions, runs, team grants and peer messages live in `~/.open-agent-bridge/acp.sqlite` (or `OAB_ACP_DB_PATH`). Activity retains 500 task/tool entries and a separate 100 peer entries per session, plus 15 minutes of one-second buckets. Unknown coverage is shaded rather than shown as inactivity. Up to eight ACP processes stay open; idle processes are released after 15 minutes. Active runs become interrupted after a gateway restart and are never automatically replayed.
 

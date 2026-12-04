@@ -72,6 +72,7 @@ export interface AcpRun {
   requestedModelId?: string;
   modelId?: string;
   response: string;
+  responseSegments?: { start: number; end: number; at: number; afterEventId?: number }[];
   state: "running" | "completed" | "failed" | "cancelled" | "interrupted";
   createdAt: number;
   updatedAt: number;
@@ -89,7 +90,16 @@ export type AcpToolStatus =
   | "failed"
   | "unknown";
 
+export interface AcpToolDetails {
+  command?: string;
+  cwd?: string;
+  locations?: { path: string; line?: number }[];
+  output?: string;
+  truncated?: boolean;
+}
+
 export interface AcpToolSnapshot {
+  details?: AcpToolDetails;
   toolCallId: string;
   instanceKey: string;
   title?: string;

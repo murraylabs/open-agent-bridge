@@ -1,6 +1,8 @@
 // Gateway-authoritative activity helpers for ACP sessions.
+import type { AcpToolDetails } from "../../../src/acp/types";
 
 export interface ToolSnapshotInfo {
+  details?: AcpToolDetails;
   toolCallId: string;
   instanceKey: string;
   title?: string;
@@ -183,7 +185,7 @@ export function logRows(sessionId: string, events: LogEvent[]): LogRow[] {
         rows.push(row);
       }
       row.events.push(event);
-      row.tool = event.tool;
+      row.tool = { ...row.tool, ...event.tool, details: event.tool.details ?? row.tool?.details };
       row.lastAt = Math.max(row.lastAt, event.tool.updatedAt ?? event.at);
       const title = event.tool.title ?? `Unnamed tool …${event.tool.toolCallId.slice(-6)}`;
       row.label = `${title}${event.tool.status ? ` · ${event.tool.status}` : ""}`;

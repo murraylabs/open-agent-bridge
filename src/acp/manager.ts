@@ -1,3 +1,4 @@
+import { toolDetails } from "./tool-details.js";
 import { AcpPeers } from "./peers.js";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -41,6 +42,8 @@ interface Runtime {
   modelConfigId?: string;
   legacyModels?: boolean;
   idleTimer?: NodeJS.Timeout;
+  outputRunId?: string;
+  lastEventId?: number;
   toolCalls?: Map<string, AcpToolSnapshot>;
   permission?: {
     id: string;
@@ -232,6 +235,8 @@ export class AcpManager {
       ...(tool ? { tool } : {}),
     };
     const eventId = this.store.recordActivity(s, activity);
+    const runtime = this.runtimes.get(s.id);
+    if (runtime) runtime.lastEventId = eventId;
     this.changed(s, kind, boundedText, run, { ...activity, eventId });
   }
   delegate(input: AcpDelegate, identity = "global") {
@@ -601,7 +606,11 @@ export class AcpManager {
         snapshot.completedAt - snapshot.startedAt,
       );
     }
-    return { ...snapshot };
+    const previousDetails = snapshot.details;
+    snapshot.details = toolDetails(u, previousDetails);
+    const { details, ...summary } = snapshot;
+    // Avoid persisting identical output again for status-only updates.
+    return JSON.stringify(details) === JSON.stringify(previousDetails) ? summary : { ...summary, details };
   }
   private update(id: string, params: any) {
     const rt = this.runtimes.get(id);
@@ -622,6 +631,7 @@ export class AcpManager {
     const run = this.store.run(s.activeRunId);
     if (!run || run.state !== "running") return;
     const u = params.update;
+    if (u?.sessionUpdate !== "agent_message_chunk") rt.outputRunId = undefined;
     if (
       u?.sessionUpdate === "agent_message_chunk" &&
       u.content?.type === "text"
@@ -631,7 +641,16 @@ export class AcpManager {
         return;
       }
       const now = Date.now();
+      const start = run.response.length;
       run.response += u.content.text;
+      if (u.content.text.length) {
+        run.responseSegments ??= [];
+        const last = run.responseSegments.at(-1);
+        if (rt.outputRunId === run.id && last) last.end = run.response.length;
+        else run.responseSegments.push({ start, end: run.response.length, at: now, afterEventId: rt.lastEventId });
+        if (run.responseSegments.length > 1000) run.responseSegments.shift();
+        rt.outputRunId = run.id;
+      }
       run.updatedAt = now;
       this.store.recordOutputChunk(s.id, run, s.identity, now);
       // Persist the transcript on every chunk; publish compact activity without model reasoning.

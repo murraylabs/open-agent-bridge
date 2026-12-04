@@ -351,7 +351,7 @@ it("merges tool snapshots per run+toolCallId, handles reuse/interleaving/unknown
             // Update before any tool_call creates entry; unknown status mapped explicitly.
             cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call_update", toolCallId: "call_orphan", status: "weird_state" } });
             // Titled call followed by titleless update retains title, and interleaved second tool stays separate.
-            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_a", title: "Read file", kind: "read", status: "in_progress", rawInput: { secret: "xyz" } } });
+            cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_a", title: "Read file", kind: "read", status: "in_progress", rawInput: { command: "cat a.ts", cwd: "/project", secret: "xyz" } } });
             cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call", toolCallId: "call_b", title: "Write file", kind: "edit", status: "in_progress" } });
             cb.update({ sessionId: "native-123", update: { sessionUpdate: "tool_call_update", toolCallId: "call_a", status: "completed", rawOutput: "secret-out" } });
             // Out-of-order nonterminal update after terminal preserves terminal status and timing.
@@ -383,6 +383,9 @@ it("merges tool snapshots per run+toolCallId, handles reuse/interleaving/unknown
   expect(tools[4].tool?.durationMs).toBeTypeOf("number");
   expect(tools[3].tool?.instanceKey).not.toBe(tools[5].tool?.instanceKey);
   expect(tools[5].tool?.title).toBe("Second read");
+  expect(tools[1].tool?.details?.command).toBe("cat a.ts");
+  expect(tools[3].tool?.details).toMatchObject({ command: "cat a.ts", output: "secret-out" });
+  expect(tools[4].tool?.details).toBeUndefined();
   expect((tools[3].tool as any).rawInput).toBeUndefined();
   expect((tools[3].tool as any).raw).toBeUndefined();
 
@@ -662,4 +665,21 @@ it("closes pending model discovery on shutdown and rejects checks after closing"
   await result;
   expect(closed).toHaveBeenCalled();
   await expect(manager.models("devin", tmpdir())).rejects.toThrow("closing");
+});
+
+it("keeps message boundaries around tool activity without duplicating response text", async () => {
+  const h = harness({ prompt: async cb => {
+    const send = (update: unknown) => cb.update({ sessionId: "native-123", update });
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I will " } });
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "check." } });
+    send({ sessionUpdate: "tool_call", toolCallId: "read", kind: "read", title: "File a.ts", status: "completed" });
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Looks good." } });
+    return { stopReason: "end_turn" };
+  } });
+  const { session, run } = h.manager.delegate(task);
+  await h.manager.wait(run.id, "global", 2000);
+  const saved = h.manager.detail(session.id).runs.find(r => r.id === run.id)!;
+  expect(saved.response).toBe("I will check.Looks good.");
+  expect(saved.responseSegments).toHaveLength(2);
+  expect(saved.responseSegments?.map(s => saved.response.slice(s.start, s.end))).toEqual(["I will check.", "Looks good."]);
 });
