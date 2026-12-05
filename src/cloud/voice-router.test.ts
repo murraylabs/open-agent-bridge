@@ -4,6 +4,7 @@ import { validateLoopbackRegistryUrl } from "./acp-client.js";
 import {
   chunkContextAppend,
   classifyRunOutcome,
+  discoveryPlan,
   extractDelegation,
   resolveRoute,
   type CatalogModel,
@@ -75,6 +76,95 @@ describe("voice routing", () => {
       route("ping Gemini Helium", { defaults: { provider: "claude" } }),
     ).toMatchObject({ ok: false });
     expect(route("do the thing")).toMatchObject({ ok: false });
+  });
+  it("treats a spoken Gemini as Antigravity unless another provider is chosen", () => {
+    const bridged = (
+      provider: CatalogModel["provider"],
+      modelId: string,
+      name: string,
+    ) => ({ provider, modelId, name });
+    const multi: CatalogModel[] = [
+      ...catalog,
+      bridged(
+        "opencode",
+        "openrouter/google/gemini-4-hydrogen",
+        "openrouter/Gemini 4 Hydrogen",
+      ),
+      bridged(
+        "opencode",
+        "openrouter/~google/gemini-hydrogen-latest",
+        "openrouter/Gemini Hydrogen Latest",
+      ),
+      bridged("devin", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ];
+    const everyone = ["antigravity", "claude", "opencode", "devin"] as const;
+    const ask = (
+      text: string,
+      extra: Partial<Parameters<typeof resolveRoute>[0]> = {},
+    ) =>
+      resolveRoute({
+        text,
+        catalog: multi,
+        allowed: everyone,
+        sessions: [],
+        ...extra,
+      });
+    const spoken =
+      "Please ask Gemini Hydrogen to reply with hello from Hydrogen. Do not change any files.";
+    expect(ask(spoken)).toMatchObject({
+      ok: true,
+      provider: "antigravity",
+      modelId: "gemini-4-hydrogen",
+    });
+    expect(ask("ping Gemini Hydrogen on Devin")).toMatchObject({
+      provider: "devin",
+    });
+    // Explicit OpenCode wins; its two Hydrogen variants still need a choice.
+    const opencode = ask("ping Gemini Hydrogen on OpenCode");
+    expect(opencode).toMatchObject({ ok: false });
+    expect(JSON.stringify(opencode)).not.toContain("on antigravity");
+    expect(ask(spoken, { target: { provider: "devin" } })).toMatchObject({
+      provider: "devin",
+    });
+    expect(
+      ask(spoken, {
+        target: {
+          provider: "opencode",
+          modelId: "openrouter/google/gemini-4-hydrogen",
+        },
+      }),
+    ).toMatchObject({
+      provider: "opencode",
+      modelId: "openrouter/google/gemini-4-hydrogen",
+    });
+    const selected = session({ provider: "devin" });
+    expect(
+      ask(spoken, {
+        sessions: [selected],
+        target: { sessionId: selected.id },
+      }),
+    ).toMatchObject({ provider: "devin", sessionId: selected.id });
+    expect(ask("ping Hydrogen")).toMatchObject({ ok: false });
+    expect(ask(spoken, { allowed: ["opencode", "devin"] })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("not enabled"),
+    });
+    expect(
+      ask(spoken, {
+        catalog: multi.filter((m) => m.provider !== "antigravity"),
+      }),
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("No Gemini models"),
+    });
+    expect(
+      discoveryPlan({
+        text: spoken,
+        catalog: multi.filter((m) => m.provider === "opencode"),
+        allowed: everyone,
+        sessions: [],
+      }),
+    ).toEqual({ providers: ["antigravity"] });
   });
   it("clarifies a spoken brand the selected agent does not offer", () => {
     const target = { provider: "claude" as const };

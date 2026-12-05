@@ -170,6 +170,36 @@ const wantedSessionId = (
     ? input.lastSessionId
     : undefined);
 
+/** The provider the user chose in Deck, by agent selector or session selector. */
+const selectedProvider = (input: RouteInput) =>
+  input.target?.provider ??
+  input.sessions.find((s) => s.id === input.target?.sessionId)?.provider;
+
+/**
+ * Several bridges resell Gemini, so a spoken "Gemini" means Antigravity unless
+ * the user named or selected another provider or session.
+ */
+function geminiProvider(
+  input: RouteInput,
+  envelope: ReturnType<typeof parseEnvelope>,
+): AcpProvider | undefined {
+  const request = envelope?.task ?? input.text;
+  if (envelope?.provider || envelope?.modelId) return;
+  if (!words(request).includes("gemini")) return;
+  const named = mentionedProviders(request);
+  if (named.length > 1) return;
+  // A model of another family was asked for; Gemini was only mentioned.
+  const matches = matchModels(request, input.catalog);
+  if (
+    matches.length &&
+    !matches.some((m) => words(`${m.modelId} ${m.name}`).includes("gemini"))
+  )
+    return;
+  if (named.length) return named[0];
+  if (input.target?.provider || wantedSessionId(input, envelope)) return;
+  return "antigravity";
+}
+
 /** Which model lists a request actually needs, so unrelated providers never delay it. */
 export function discoveryPlan(input: RouteInput): {
   providers: AcpProvider[];
@@ -191,7 +221,11 @@ export function discoveryPlan(input: RouteInput): {
     };
   const named = mentionedProviders(request).filter((p) => enabled(p));
   if (named.length) return { providers: named };
-  if (matchModels(request, input.catalog).length) return { providers: [] };
+  const gemini = enabled(geminiProvider(input, envelope));
+  if (gemini) return { providers: [gemini] };
+  const selected = enabled(selectedProvider(input));
+  if (matchModels(request, input.catalog).length)
+    return { providers: selected ? [selected] : [] };
   const wanted = wantedSessionId(input, envelope);
   const fallback = enabled(
     input.sessions.find((s) => s.id === wanted)?.provider ??
@@ -242,7 +276,35 @@ export function resolveRoute(input: RouteInput): Route {
   }
 
   if (!provider && !modelId) {
-    const matches = matchModels(request, catalog);
+    const gemini = geminiProvider(input, envelope);
+    const pinned =
+      gemini ??
+      (mentionedProviders(request).length
+        ? undefined
+        : selectedProvider(input));
+    const within = catalog.filter((m) => m.provider === pinned);
+    const scoped = matchModels(request, within);
+    let matches = scoped.length ? scoped : matchModels(request, catalog);
+    // Never substitute another bridge for the provider that Gemini resolved to.
+    if (gemini && !scoped.length) {
+      if (!allowed.includes(gemini))
+        return {
+          ok: false,
+          message: `Gemini requests use ${gemini}, which is not enabled for voice tasks. Name an enabled provider: ${allowed.join(", ")}.`,
+        };
+      if (gemini === "antigravity" || matches.length) {
+        const related = within.filter((m) =>
+          words(`${m.modelId} ${m.name}`).includes("gemini"),
+        );
+        return {
+          ok: false,
+          message: related.length
+            ? `That Gemini model was not found on ${gemini}. Choose from: ${list(related)}.`
+            : `No Gemini models are currently available from ${gemini}. Try again shortly or name another provider.`,
+        };
+      }
+      matches = [];
+    }
     const preferred = matches.filter(
       (m) =>
         m.provider === target?.provider &&

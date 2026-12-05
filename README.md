@@ -209,6 +209,7 @@ Ask for an agent by name, such as "ping Gemini Hydrogen". The connector sends th
 to the registry already running on this computer (`oab registry start`) as an ACP task.
 Progress and the reply appear in Agent Deck and the local dashboard, and the reply is
 spoken. Follow up by selecting the session in Agent Deck or saying "follow up".
+A spoken "Gemini" means Antigravity unless you name or select another provider or session.
 
 - `--workspace <dir>`: where new tasks run. Defaults to the current directory. Neither
   the browser nor the voice model can change it.
