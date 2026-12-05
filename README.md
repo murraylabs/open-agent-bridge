@@ -82,6 +82,20 @@ The file is optional and lives outside the repository. Existing environment vari
 
 Restart the gateway after changing the file. Subagent processes inherit its environment; each provider uses the variables it supports. Provider-native credentials stay in the provider's own store. Keys are not entered or displayed in the dashboard.
 
+## Optional Agent Deck pairing (source preview)
+
+The source checkout supports pairing this computer with Agent Deck:
+
+```sh
+pnpm exec tsx src/cli/index.ts cloud login
+pnpm exec tsx src/cli/index.ts cloud status
+pnpm exec tsx src/cli/index.ts cloud logout
+```
+
+After building, these are `oab cloud login`, `oab cloud status`, and `oab cloud logout`. This is not yet part of the published 0.2.3 package. Agent Deck is currently a closed pilot requiring an approved Google account. Login opens a browser to confirm a code; `--no-open` prints the link for headless hosts, `--name` selects a display name, and `--url` selects another HTTPS service origin.
+
+The gateway credential stays in `~/.open-agent-bridge/cloud.json`, outside the project and installed package. It has owner-only file permissions on Unix and inherits the user's profile permissions on Windows. Logout revokes it at the service before removing the local copy; a network failure leaves the file intact so revocation can be retried. **Disconnect** in Agent Deck also revokes it. Pairing does not expose the local registry or enable remote task execution yet. Existing local MCP and dashboard use requires no cloud login.
+
 ## Delegate and resume
 
 1. Call `acp_models(provider, cwd)` for available model IDs and the current default.
