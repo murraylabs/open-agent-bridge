@@ -190,3 +190,22 @@ See [architecture](docs/architecture.md), [CLI reference](docs/cli-reference.md)
 MIT. See [LICENSE](LICENSE).
 
 Provider icons use the MIT-licensed [Lobe Icons](https://github.com/lobehub/lobe-icons) collection. Attribution and licence text are bundled with the dashboard in `THIRD_PARTY_NOTICES.txt`.
+
+#### Agent Deck subscription voice (source preview)
+
+After `oab cloud login`, run `oab cloud voice` to enable voice conversation from your
+Agent Deck gateway card. The connector reads your current local Codex ChatGPT login
+from `~/.codex/auth.json`, or the file given with `--codex-auth <file>`. It does not
+copy or refresh that login, send it to Agent Deck, or fall back to an API key.
+If the login expires, sign in with Codex again and restart the connector.
+
+This uses the subscription `gpt-live-1.1-codex` route with Cove, as implemented by
+OpenClaw; it is distinct from the public GPT-Live API and its availability/contract
+can change. Your ChatGPT subscription limits apply. Voice currently supports
+conversation and captions only, not remote task execution or ChatGPT history.
+
+Keep this foreground command running while talking. Ctrl+C stops voice access.
+The browser sends audio directly to OpenAI; Deck relays signaling and captions.
+Calls end after ten minutes, browser disconnection, or loss of its heartbeat for
+45 seconds. Reconnection never resumes a call automatically. This command is not
+included in the published 0.2.3 package yet.

@@ -24,6 +24,21 @@ export function registerCloudCommand(program: Command) {
     .option("--no-open", "Print pairing link without opening the browser")
     .action((options) => run(() => cloudLogin(options)));
   cloud
+    .command("voice")
+    .description(
+      "Enable subscription voice in Agent Deck using your local Codex login",
+    )
+    .option(
+      "--codex-auth <file>",
+      "Codex OAuth credential file (defaults to ~/.codex/auth.json)",
+    )
+    .action((options) =>
+      run(async () => {
+        const { cloudVoice } = await import("../../cloud/voice.js");
+        await cloudVoice(options);
+      }),
+    );
+  cloud
     .command("status")
     .description("Check saved cloud credentials")
     .action(() => run(cloudStatus));
