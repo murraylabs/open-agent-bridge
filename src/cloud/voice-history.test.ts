@@ -58,6 +58,43 @@ describe("voice history", () => {
     ]);
     expect(conversation.data.title).toBe("What was the codename");
   });
+  it("emits one stable caption per turn when roles interleave", () => {
+    const bubbles: { role: string; turn: string; text: string }[] = [];
+    const recorder = new TranscriptRecorder(
+      store().create(),
+      ({ role, turn, text, final }) => {
+        const bubble = bubbles.find((b) => b.turn === turn);
+        if (!bubble) bubbles.push({ role, turn, text });
+        else bubble.text = final ? text : bubble.text + text;
+      },
+    );
+    for (const event of [
+      delta("input", "i1", "What was it"),
+      delta("output", "o1", "Violet"),
+      delta("input", "i2", "?"),
+      delta("output", "o2", " Badger"),
+      done("t1", "user", "What was it?"),
+      done("t2", "assistant", "Violet Badger."),
+      done("t2", "assistant", "Violet Badger."),
+      delta("output", "o3", "."),
+      delta("input", "i3", "Thanks."),
+      delta("input", "i4", " Bye"),
+      delta("output", "o4", "Welcome."),
+      done("t3", "user", "Thanks."),
+      done("t4", "assistant", "Welcome."),
+      done("t5", "user", "Bye."),
+    ])
+      recorder.handle(event);
+    expect(bubbles.map((b) => `${b.role}: ${b.text}`)).toEqual([
+      "user: What was it?",
+      "assistant: Violet Badger.",
+      "user: Thanks.",
+      "assistant: Welcome.",
+      // Split from "Thanks." only when that turn finished, as saved history does.
+      "user: Bye.",
+    ]);
+    expect(new Set(bubbles.map((b) => b.turn)).size).toBe(5);
+  });
   it("keeps partial text and the next turn's early fragments", () => {
     const conversation = store().create();
     const recorder = new TranscriptRecorder(conversation);

@@ -354,7 +354,16 @@ export class VoiceHistory {
 }
 
 type Role = "user" | "assistant";
+export interface Caption {
+  role: Role;
+  /** Stable for one spoken turn, even when the other role interleaves. */
+  turn: string;
+  /** A fragment to append, or the whole turn when final. */
+  text: string;
+  final: boolean;
+}
 interface Draft {
+  turn: string;
   text: string;
   at: number;
   /** Rest of an already committed turn that may still arrive as late deltas. */
@@ -368,11 +377,18 @@ interface Draft {
 export class TranscriptRecorder {
   private seen = new Set<string>();
   private drafts: Record<Role, Draft> = {
-    user: { text: "", at: 0, expected: "" },
-    assistant: { text: "", at: 0, expected: "" },
+    user: { turn: "", text: "", at: 0, expected: "" },
+    assistant: { turn: "", text: "", at: 0, expected: "" },
   };
   private closed = false;
-  constructor(private conversation: Conversation) {}
+  constructor(
+    private conversation: Conversation,
+    private caption: (caption: Caption) => void = () => {},
+  ) {}
+  private begin(draft: Draft) {
+    draft.turn = randomUUID();
+    draft.at = this.conversation.stamp();
+  }
   private once(id: unknown) {
     if (typeof id !== "string") return true;
     if (this.seen.has(id)) return false;
@@ -396,8 +412,9 @@ export class TranscriptRecorder {
         return;
       }
       draft.expected = "";
-      if (!draft.text) draft.at = this.conversation.stamp();
+      if (!draft.text) this.begin(draft);
       draft.text = (draft.text + text).slice(0, 20_000);
+      this.caption({ role: fragment, turn: draft.turn, text, final: false });
       return;
     }
     if (event?.type !== "turn.done") return;
@@ -409,7 +426,8 @@ export class TranscriptRecorder {
     )
       return;
     const draft = this.drafts[role as Role];
-    const at = draft.text ? draft.at : this.conversation.stamp();
+    if (!draft.text) this.begin(draft);
+    const { at, turn } = draft;
     let rest = "";
     draft.expected = "";
     if (draft.text.startsWith(transcript))
@@ -417,8 +435,14 @@ export class TranscriptRecorder {
     else if (draft.text && transcript.startsWith(draft.text))
       draft.expected = transcript.slice(draft.text.length);
     draft.text = rest.trim() ? rest : "";
+    // Captions first, so a failed save cannot hide what was said.
+    this.caption({ role, turn, text: transcript.trim(), final: true });
+    if (draft.text) {
+      // Fragments already shown in the finished turn belong to the next one.
+      this.begin(draft);
+      this.caption({ role, turn: draft.turn, text: draft.text, final: false });
+    }
     this.conversation.add({ role, text: transcript }, at);
-    if (draft.text) draft.at = this.conversation.stamp();
   }
   /** Keep whatever never received a final turn. */
   close() {

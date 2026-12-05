@@ -132,6 +132,17 @@ describe("conversation lifecycle through the connector", () => {
       "Noted.",
     ]);
     expect(sessions).toHaveLength(1);
+    // Live captions carry the turn; nothing is sent after the call ended.
+    const live = relay.sent.filter(
+      (m: any) => m.connectionId === first.id && m.type.startsWith("caption"),
+    );
+    expect(live.map((m: any) => [m.type, m.role, m.text])).toEqual([
+      ["caption", "user", "codeword copper-owl-42"],
+      ["caption.final", "user", "codeword copper-owl-42"],
+      ["caption", "assistant", "Noted"],
+    ]);
+    expect(live[0].turn).toBe(live[1].turn);
+    expect(live[2].turn).not.toBe(live[0].turn);
 
     const second = await call(first.started.conversationId);
     expect(second.started).toMatchObject({

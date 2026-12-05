@@ -255,7 +255,22 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     }
     // An omitted target keeps the saved choice; an explicit empty one clears it.
     if (conversationId) target ??= conversation.data.target;
-    const recorder = new TranscriptRecorder(conversation);
+    const recorder = new TranscriptRecorder(conversation, (caption) => {
+      if (active?.id !== id || active.recorder !== recorder) return;
+      const { role, turn, text, final } = caption;
+      if (!final)
+        send({
+          type: "caption",
+          connectionId: id,
+          role,
+          turn,
+          text: text.slice(0, 4000),
+        });
+      // A separate type, so an older relay drops it instead of repeating the turn.
+      // An oversized turn keeps its live fragments.
+      else if (Buffer.byteLength(JSON.stringify(text)) <= 12_000)
+        send({ type: "caption.final", connectionId: id, role, turn, text });
+    });
     let resolveFinished = () => {};
     const finished = new Promise<void>((resolve) => {
       resolveFinished = resolve;
@@ -415,18 +430,7 @@ export async function cloudVoice(options: CloudVoiceOptions) {
           }
           if (e.type === "session.closed") call.finish();
           if (active !== call) return;
-          if (
-            e.type === "input_transcript.added" ||
-            e.type === "output_transcript.added"
-          ) {
-            if (typeof e.item?.text === "string")
-              send({
-                type: "caption",
-                connectionId: id,
-                role: e.type.startsWith("input") ? "user" : "assistant",
-                text: e.item.text.slice(0, 4000),
-              });
-          } else if (e.type === "session.closed") end();
+          if (e.type === "session.closed") end();
           else {
             const delegation = extractDelegation(e);
             if (delegation)
