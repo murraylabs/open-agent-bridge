@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import type { AcpProvider, AcpRun, AcpSession } from "../acp/types.js";
 import { AcpRejected, type AcpClient } from "./acp-client.js";
 import type { VoiceCatalog } from "./voice-catalog.js";
+import { clipBytes, type Conversation, type TaskRef } from "./voice-history.js";
 import {
   classifyRunOutcome,
   discoveryPlan,
@@ -14,6 +15,8 @@ import {
 const MAX_ACTIVE = 2;
 const FRAME_BYTES = 15_000;
 const DISCOVERY_MS = 20_000;
+// A submission still unknown to the registry after this long never reached it.
+const UNCONFIRMED_MS = 60_000;
 const TRUNCATED = "\n[Truncated]";
 
 const frameBytes = (message: object) =>
@@ -39,6 +42,8 @@ export interface VoiceTaskDeps {
   catalog: VoiceCatalog;
   config: VoiceTaskConfig;
   connectionId: string;
+  /** Only this conversation's sessions and tasks are visible to the call. */
+  conversation: Conversation;
   signal: AbortSignal;
   /** Send a bounded message to the browser through the relay. */
   emit: (message: Record<string, unknown>) => void;
@@ -47,6 +52,16 @@ export interface VoiceTaskDeps {
   pollMs?: number;
   discoveryMs?: number;
 }
+export function redact(text: string, workspace: string) {
+  return (
+    text
+      .replaceAll(workspace, "<workspace>")
+      .replaceAll(homedir(), "~")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal control bytes
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
+  );
+}
+
 interface Watched {
   runId: string;
   sessionId: string;
@@ -61,7 +76,6 @@ export class VoiceCallTasks {
   private watched = new Map<string, Watched>();
   private starting = 0;
   private target?: VoiceTarget;
-  private lastSessionId?: string;
   private queue: Promise<void> = Promise.resolve();
   constructor(private deps: VoiceTaskDeps) {}
 
@@ -70,16 +84,20 @@ export class VoiceCallTasks {
   }
 
   private clean(text: string, max: number) {
-    const redacted = text
-      .replaceAll(this.deps.config.workspace, "<workspace>")
-      .replaceAll(homedir(), "~")
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal control bytes
-      .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+    const redacted = redact(text, this.deps.config.workspace);
     return redacted.length <= max
       ? redacted
       : redacted
           .slice(0, max - TRUNCATED.length)
           .replace(/[\ud800-\udbff]$/, "") + TRUNCATED;
+  }
+
+  /** Sessions linked to this conversation, never every session of the device. */
+  async sessions(signal: AbortSignal = this.deps.signal) {
+    const linked = this.deps.conversation.data.linkedSessionIds;
+    return (await this.deps.client.sessions(signal)).filter((s) =>
+      linked.includes(s.id),
+    );
   }
 
   private notice(message: string, delegationId?: string) {
@@ -90,11 +108,11 @@ export class VoiceCallTasks {
   }
 
   async publishCatalog() {
-    const { client, catalog, signal } = this.deps;
+    const { catalog, signal } = this.deps;
     let sessions: AcpSession[] = [];
     let available = true;
     try {
-      sessions = await client.sessions(signal);
+      sessions = await this.sessions();
     } catch {
       available = false;
     }
@@ -136,16 +154,43 @@ export class VoiceCallTasks {
     this.deps.emit(message);
   }
 
-  /** Pick up tasks left running by an earlier call, so they can still be approved or cancelled. */
+  /**
+   * Follow up this conversation's unfinished tasks. Lookup only: nothing is submitted
+   * again, and a permission is shown only if the gateway still has it pending.
+   */
   async attach() {
-    try {
-      const sessions = await this.deps.client.sessions(this.deps.signal);
-      for (const s of sessions)
-        if (s.activeRunId && !this.watched.has(s.activeRunId))
-          void this.watch({ runId: s.activeRunId, sessionId: s.id });
-    } catch {
-      /* publishCatalog reports an unavailable registry */
+    for (const task of [...this.deps.conversation.data.tasks]) {
+      if (this.deps.signal.aborted) return;
+      try {
+        if (task.runId && task.sessionId)
+          void this.watch({ runId: task.runId, sessionId: task.sessionId });
+        else await this.recover(task);
+      } catch {
+        /* Leave the reference for a later resume. */
+      }
     }
+  }
+
+  private async recover(task: TaskRef) {
+    const { client, conversation, signal } = this.deps;
+    const candidates = task.sessionId
+      ? [task.sessionId]
+      : (await client.sessions(signal))
+          .filter((s) => s.createdAt >= task.at - UNCONFIRMED_MS)
+          .map((s) => s.id);
+    for (const id of candidates) {
+      const detail = await client.session(id, signal);
+      const run = detail.runs.find((r) => r.requestId === task.requestId);
+      if (!run) continue;
+      conversation.confirmTask(task.requestId, id, run.id);
+      void this.watch({ runId: run.id, sessionId: id });
+      return;
+    }
+    if (Date.now() - task.at < UNCONFIRMED_MS) return;
+    conversation.dropTask(task.requestId);
+    this.notice(
+      "An earlier task request could not be confirmed on the gateway. It was not submitted again.",
+    );
   }
 
   delegation(delegationId: string, text: string) {
@@ -160,7 +205,10 @@ export class VoiceCallTasks {
       return Promise.resolve();
     }
     // Route one at a time so concurrency and session checks see earlier submissions.
-    this.queue = this.queue.then(() => this.submit(delegationId, text));
+    this.queue = this.queue
+      .then(() => this.submit(delegationId, text))
+      // One failed submission must not block later requests.
+      .catch(() => console.error("Voice task submission failed."));
     return this.queue;
   }
 
@@ -175,9 +223,11 @@ export class VoiceCallTasks {
       return;
     }
     this.starting++;
+    const { conversation } = this.deps;
     let submitted = false;
+    let requestId: string | undefined;
     try {
-      const sessions = await client.sessions(signal);
+      const sessions = await this.sessions();
       const input = () => ({
         text,
         catalog: catalog.models(),
@@ -185,7 +235,7 @@ export class VoiceCallTasks {
         sessions,
         target: this.target,
         defaults: { provider: config.provider, modelId: config.modelId },
-        lastSessionId: this.lastSessionId,
+        lastSessionId: conversation.data.lastSessionId,
       });
       const plan = discoveryPlan(input());
       const waiting = AbortSignal.any([
@@ -205,12 +255,14 @@ export class VoiceCallTasks {
         return;
       }
       const id = `voice:${connectionId}:${delegationId}`;
+      requestId =
+        id.length <= 128
+          ? id
+          : `voice:${createHash("sha256").update(id).digest("hex")}`;
+      conversation.beginTask(requestId, route.sessionId);
       submitted = true;
       const { session, run } = await client.delegate({
-        requestId:
-          id.length <= 128
-            ? id
-            : `voice:${createHash("sha256").update(id).digest("hex")}`,
+        requestId,
         task: route.task,
         title: `Voice: ${route.request.replace(/\s+/g, " ")}`.slice(0, 120),
         ...(route.sessionId
@@ -218,22 +270,45 @@ export class VoiceCallTasks {
           : { provider: route.provider, cwd: config.workspace }),
         ...(route.modelId ? { modelId: route.modelId } : {}),
       });
-      this.lastSessionId = session.id;
+      // Linked even if the call has just ended.
+      try {
+        conversation.confirmTask(requestId, session.id, run.id);
+      } catch {
+        console.error("Could not save the task link to voice history.");
+      }
       console.log(`Voice task started: ${session.provider} ${run.id}`);
       if (route.note) this.notice(route.note, delegationId);
       void this.watch({ runId: run.id, sessionId: session.id, delegationId });
     } catch (error) {
+      // Only a clear refusal means there is nothing to look for later.
+      if (error instanceof AcpRejected && requestId)
+        try {
+          conversation.dropTask(requestId);
+        } catch {
+          console.error("Could not update voice history.");
+        }
       if (signal.aborted) return;
       this.notice(
         error instanceof AcpRejected
           ? `The gateway did not start the task: ${error.message}`
           : submitted
             ? "Could not confirm that the task started. Check the gateway dashboard before asking again; it was not retried."
-            : "No task was started. The local gateway could not be reached.",
+            : "No task was started. The local gateway or its conversation history is unavailable.",
         delegationId,
       );
     } finally {
       this.starting--;
+    }
+  }
+
+  private record(
+    runId: string,
+    entry: Parameters<Conversation["finishTask"]>[1],
+  ) {
+    try {
+      this.deps.conversation.finishTask(runId, entry);
+    } catch {
+      console.error("Could not save the task outcome to voice history.");
     }
   }
 
@@ -289,8 +364,14 @@ export class VoiceCallTasks {
           signal,
         ));
         failures = 0;
-      } catch {
+      } catch (error) {
         if (signal.aborted) break;
+        if (error instanceof AcpRejected && failures >= 4)
+          this.record(task.runId, {
+            sessionId: task.sessionId,
+            state: "unknown",
+            text: "The gateway no longer has this task. Its result is unknown.",
+          });
         if (++failures < 5) {
           await pause();
           continue;
@@ -358,6 +439,15 @@ export class VoiceCallTasks {
       const outcome = classifyRunOutcome(run);
       publish(this.state(session, run, outcome.state));
       const detail = run.response.trim() || run.error || "";
+      this.record(run.id, {
+        sessionId: session.id,
+        provider: session.provider,
+        ...(run.modelId ? { modelId: run.modelId.slice(0, 256) } : {}),
+        title: this.clean(session.title, 120),
+        state: outcome.state,
+        ...(run.stopReason ? { stopReason: run.stopReason.slice(0, 64) } : {}),
+        text: clipBytes(detail || outcome.summary, 2000),
+      });
       this.deps.say(
         task.delegationId,
         this.clean(

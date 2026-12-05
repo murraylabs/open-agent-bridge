@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createAcpClient } from "./acp-client.js";
+import { VoiceHistory } from "./voice-history.js";
 import { VoiceCatalog } from "./voice-catalog.js";
 import { VoiceCallTasks } from "./voice-tasks.js";
 
@@ -15,6 +19,7 @@ let permission: boolean, finished: boolean, stopped: boolean;
 let delegateReply: { status: number; body: string } | "drop" | undefined;
 let stopReason: string, response: string, slowClaude: boolean;
 let permissionDetails: string;
+let sessionList: unknown[], runs: unknown[], root: string;
 
 const session = () => ({
   id: SESSION,
@@ -49,6 +54,9 @@ beforeEach(async () => {
   stopReason = "end_turn";
   response = "PONG from Hydrogen";
   permissionDetails = "ls";
+  sessionList = [];
+  runs = [];
+  root = mkdtempSync(join(tmpdir(), "oab-voice-tasks-"));
   server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -75,7 +83,9 @@ beforeEach(async () => {
           { modelId: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
         ],
       };
-    else if (path === "/acp/sessions") data = [];
+    else if (path === "/acp/sessions") data = sessionList;
+    else if (path === `/acp/sessions/${SESSION}`)
+      data = { session: session(), runs, activity: [] };
     else if (path === "/acp/delegate" || path === "/acp/wait")
       data = { session: session(), run: run() };
     else if (path.endsWith("/permission")) permission = false;
@@ -89,9 +99,13 @@ beforeEach(async () => {
 afterEach(() => {
   server.closeAllConnections();
   server.close();
+  rmSync(root, { recursive: true, force: true });
 });
 
-function setup(providers: ("antigravity" | "claude")[] = ["antigravity"]) {
+function setup(
+  providers: ("antigravity" | "claude")[] = ["antigravity"],
+  conversation = new VoiceHistory("device", undefined, root).create(),
+) {
   const abort = new AbortController();
   const messages: any[] = [];
   const spoken: [string | undefined, string][] = [];
@@ -101,12 +115,13 @@ function setup(providers: ("antigravity" | "claude")[] = ["antigravity"]) {
     catalog: new VoiceCatalog(client, providers, "/tmp"),
     config: { workspace: "/tmp/work" },
     connectionId: "11111111-1111-4111-8111-111111111111",
+    conversation,
     signal: abort.signal,
     emit: (m) => messages.push(m),
     say: (id, text) => spoken.push([id, text]),
     pollMs: 5,
   });
-  return { tasks, abort, messages, spoken };
+  return { tasks, abort, messages, spoken, conversation };
 }
 const until = async (check: () => unknown) => {
   for (let i = 0; i < 400 && !check(); i++)
@@ -269,5 +284,72 @@ describe("voice task lifecycle", () => {
     expect(
       first.messages.find((m) => m.type === "task.permission").details,
     ).toMatch(/\[Truncated\]$/);
+  });
+  it("never shows or attaches another conversation's sessions", async () => {
+    sessionList = [session()];
+    const { tasks, messages } = setup();
+    await tasks.publishCatalog();
+    await tasks.attach();
+    expect(messages).toMatchObject([{ type: "catalog", sessions: [] }]);
+    expect(posted("/wait")).toHaveLength(0);
+    tasks.setTarget({ sessionId: SESSION });
+    await tasks.delegation("item_1", "add a test");
+    expect(posted("/delegate")).toHaveLength(0);
+  });
+  it("links before the call ends and records the outcome once on resume", async () => {
+    const first = setup();
+    await first.tasks.delegation("item_1", "ping Gemini Hydrogen");
+    first.abort.abort();
+    expect(first.conversation.data).toMatchObject({
+      linkedSessionIds: [SESSION],
+      lastSessionId: SESSION,
+      tasks: [{ runId: RUN }],
+    });
+    finished = true;
+    const second = setup(["antigravity"], first.conversation);
+    await second.tasks.attach();
+    await until(() => second.spoken.length);
+    await second.tasks.attach();
+    expect(posted("/delegate")).toHaveLength(1);
+    expect(first.conversation.data.tasks).toHaveLength(0);
+    expect(
+      first.conversation.data.messages.filter((m) => m.role === "task"),
+    ).toMatchObject([{ state: "completed", text: "PONG from Hydrogen" }]);
+  });
+  it("recovers an unconfirmed submission by lookup, never by resubmitting", async () => {
+    delegateReply = "drop";
+    const first = setup();
+    await first.tasks.delegation("item_1", "ping Gemini Hydrogen");
+    const [pending] = first.conversation.data.tasks;
+    expect(pending).toMatchObject({ requestId: expect.any(String) });
+    expect(pending).not.toHaveProperty("runId");
+    sessionList = [{ ...session(), createdAt: Date.now() }];
+    runs = [{ ...run(), requestId: pending!.requestId }];
+    finished = true;
+    const second = setup(["antigravity"], first.conversation);
+    await second.tasks.attach();
+    await until(() => second.spoken.length);
+    expect(posted("/delegate")).toHaveLength(1);
+    expect(first.conversation.data.linkedSessionIds).toEqual([SESSION]);
+
+    const lost = setup();
+    lost.conversation.beginTask("voice:lost");
+    lost.conversation.data.tasks[0]!.at -= 120_000;
+    sessionList = [];
+    await lost.tasks.attach();
+    expect(lost.conversation.data.tasks).toHaveLength(0);
+    expect(lost.messages.at(-1).message).toContain("not submitted again");
+    expect(posted("/delegate")).toHaveLength(1);
+  });
+  it("keeps accepting requests when history cannot be written", async () => {
+    delegateReply = { status: 409, body: '{"error":"busy"}' };
+    const { tasks, messages, conversation } = setup();
+    conversation.dropTask = () => {
+      throw new Error("disk full");
+    };
+    await tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await tasks.delegation("item_2", "ping Gemini Hydrogen");
+    expect(posted("/delegate")).toHaveLength(2);
+    expect(messages.at(-1).message).toContain("did not start the task: busy");
   });
 });

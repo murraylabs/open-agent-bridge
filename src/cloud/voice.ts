@@ -11,6 +11,12 @@ import {
   DEFAULT_REGISTRY_URL,
   validateLoopbackRegistryUrl,
 } from "./acp-client.js";
+import {
+  type Conversation,
+  resumeContext,
+  TranscriptRecorder,
+  VoiceHistory,
+} from "./voice-history.js";
 import { readCredentials } from "./login.js";
 import { VoiceCatalog } from "./voice-catalog.js";
 import {
@@ -19,7 +25,7 @@ import {
   voiceInstructions,
   voiceTarget,
 } from "./voice-router.js";
-import { VoiceCallTasks } from "./voice-tasks.js";
+import { redact, VoiceCallTasks } from "./voice-tasks.js";
 
 export const voiceMessage = z.discriminatedUnion("type", [
   z
@@ -29,6 +35,23 @@ export const voiceMessage = z.discriminatedUnion("type", [
       sdp: z.string().startsWith("v=0").max(64000),
       voice: z.enum(["cove", "juniper"]).optional(),
       target: voiceTarget.optional(),
+      conversationId: z.string().uuid().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("history.list"),
+      connectionId: z.string().uuid(),
+      cursor: z.number().int().min(0).max(1000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("history.get"),
+      connectionId: z.string().uuid(),
+      conversationId: z.string().uuid(),
+      before: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      limit: z.number().int().min(1).max(30).optional(),
     })
     .strict(),
   voiceTarget.extend({
@@ -150,6 +173,9 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     config.workspace,
     shutdown.signal,
   );
+  const history = new VoiceHistory(credentials.device.id, (text) =>
+    redact(text, config.workspace),
+  );
   console.log(`Voice tasks run in ${config.workspace}`);
   try {
     await client.sessions();
@@ -172,8 +198,14 @@ export async function cloudVoice(options: CloudVoiceOptions) {
         timer: ReturnType<typeof setInterval>;
         tasks: VoiceCallTasks;
         say: (delegationId: string | undefined, text: string) => void;
+        recorder: TranscriptRecorder;
+        finish: () => void;
+        finished: Promise<void>;
+        conversationTarget: (target: z.infer<typeof voiceTarget>) => void;
       }
     | undefined;
+  // The previous call may still be receiving its final transcript.
+  let closing: { done: Promise<void>; finish: () => void } | undefined;
   const send = (m: unknown) => {
     if (relay?.readyState === WebSocket.OPEN && relay.bufferedAmount < 256000)
       relay.send(JSON.stringify(m));
@@ -184,10 +216,17 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     active = undefined;
     clearInterval(call.timer);
     call.abort.abort();
+    closing = { done: call.finished, finish: call.finish };
     if (call.socket?.readyState === WebSocket.OPEN) {
       call.socket.send(JSON.stringify({ type: "session.close" }));
-      setTimeout(() => call.socket?.close(1000, "Voice ended"), 1500).unref();
-    } else call.socket?.terminate();
+      setTimeout(() => {
+        call.finish();
+        call.socket?.close(1000, "Voice ended");
+      }, 1500).unref();
+    } else {
+      call.socket?.terminate();
+      call.finish();
+    }
     send({ type: "ended", connectionId: call.id });
   };
   const start = async (
@@ -195,11 +234,41 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     sdp: string,
     voice: "cove" | "juniper" = "cove",
     target?: z.infer<typeof voiceTarget>,
+    conversationId?: string,
   ) => {
     if (active) {
       send({ type: "error", connectionId: id });
       return;
     }
+    const conversation: Conversation | undefined = conversationId
+      ? history.load(conversationId)
+      : history.create();
+    if (!conversation) {
+      send({
+        type: "history.error",
+        connectionId: id,
+        message:
+          "That conversation is no longer on this gateway. Start a new conversation.",
+      });
+      send({ type: "error", connectionId: id });
+      return;
+    }
+    // An omitted target keeps the saved choice; an explicit empty one clears it.
+    if (conversationId) target ??= conversation.data.target;
+    const recorder = new TranscriptRecorder(conversation);
+    let resolveFinished = () => {};
+    const finished = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
+    });
+    const finish = () => {
+      try {
+        recorder.close();
+      } catch {
+        console.error("Could not save the end of the voice transcript.");
+      }
+      resolveFinished();
+    };
+    const previous = closing?.done;
     const abort = new AbortController();
     const say = (delegationId: string | undefined, text: string) => {
       const socket = call.socket;
@@ -220,7 +289,20 @@ export async function cloudVoice(options: CloudVoiceOptions) {
       id,
       abort,
       say,
+      recorder,
+      finish,
+      finished,
+      conversationTarget: (next: z.infer<typeof voiceTarget>) => {
+        conversation.setOptions(voice, next);
+        target = next;
+        try {
+          conversation.save();
+        } catch {
+          console.error("Could not save the voice task target.");
+        }
+      },
       tasks: new VoiceCallTasks({
+        conversation,
         client,
         catalog,
         config,
@@ -245,6 +327,7 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     active = call;
     call.tasks.setTarget(target);
     try {
+      await previous;
       const auth = await readVoiceAuth(authFile);
       const headers = {
         Authorization: `Bearer ${auth.access_token}`,
@@ -255,11 +338,12 @@ export async function cloudVoice(options: CloudVoiceOptions) {
         "x-session-id": randomUUID(),
       };
       // A slow local registry must not delay audio setup.
-      const sessions = await client
+      const sessions = await call.tasks
         .sessions(
           AbortSignal.any([call.abort.signal, AbortSignal.timeout(1500)]),
         )
         .catch(() => []);
+      const prior = conversationId ? resumeContext(conversation) : undefined;
       const result = await fetch(
         "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",
         {
@@ -276,11 +360,15 @@ export async function cloudVoice(options: CloudVoiceOptions) {
               model: "gpt-live-1.1-codex",
               audio: { output: { voice } },
               delegation: { type: "client" },
-              instructions: voiceInstructions(
-                catalog.models(),
-                config.providers,
-                sessions,
-              ),
+              instructions: [
+                voiceInstructions(catalog.models(), config.providers, sessions),
+                prior?.instructions,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+              ...(prior?.initialItems.length
+                ? { initial_items: prior.initialItems }
+                : {}),
             },
           }),
         },
@@ -313,11 +401,20 @@ export async function cloudVoice(options: CloudVoiceOptions) {
       });
       socket.on("close", () => {
         if (active === call) end();
+        call.finish();
       });
       socket.on("message", (raw, binary) => {
-        if (binary || active !== call) return;
+        if (binary) return;
         try {
           const e = JSON.parse(raw.toString());
+          // Record even after ending: the final turn arrives while closing.
+          try {
+            call.recorder.handle(e);
+          } catch {
+            console.error("Could not save the voice transcript.");
+          }
+          if (e.type === "session.closed") call.finish();
+          if (active !== call) return;
           if (
             e.type === "input_transcript.added" ||
             e.type === "output_transcript.added"
@@ -356,6 +453,15 @@ export async function cloudVoice(options: CloudVoiceOptions) {
       const answer = await result.text();
       if (answer.length > 64000 || !answer.startsWith("v=0"))
         throw new Error("Invalid voice connection response.");
+      conversation.setOptions(voice, target);
+      conversation.save();
+      history.prune(conversation.id);
+      send({
+        type: "conversation.started",
+        connectionId: id,
+        conversationId: conversation.id,
+        resumed: Boolean(conversationId),
+      });
       send({ type: "answer", connectionId: id, sdp: answer });
       console.log("Subscription voice connected (maximum 10 minutes).");
       void call.tasks.publishCatalog();
@@ -371,6 +477,31 @@ export async function cloudVoice(options: CloudVoiceOptions) {
         send({ type: "error", connectionId: id });
         end();
       }
+    }
+  };
+  const browse = async (
+    m: Extract<
+      z.infer<typeof voiceMessage>,
+      { type: "history.list" | "history.get" }
+    >,
+  ) => {
+    await closing?.done;
+    const reply = (message: object) =>
+      send({ ...message, connectionId: m.connectionId });
+    try {
+      if (m.type === "history.list") return reply(history.list(m.cursor));
+      const conversation = history.load(m.conversationId);
+      if (conversation) reply(conversation.page(m.before, m.limit));
+      else
+        reply({
+          type: "history.error",
+          message: "That conversation is no longer on this gateway.",
+        });
+    } catch {
+      reply({
+        type: "history.error",
+        message: "Conversation history could not be read.",
+      });
     }
   };
   let attempts = 0;
@@ -403,13 +534,22 @@ export async function cloudVoice(options: CloudVoiceOptions) {
       try {
         const m = voiceMessage.parse(JSON.parse(raw.toString()));
         if (m.type === "start")
-          void start(m.connectionId, m.sdp, m.voice, m.target);
+          void start(
+            m.connectionId,
+            m.sdp,
+            m.voice,
+            m.target,
+            m.conversationId,
+          );
+        else if (m.type === "history.list" || m.type === "history.get")
+          void browse(m);
         else if (active?.id === m.connectionId) {
           if (m.type === "end") end();
           else if (m.type === "keepalive") active.lastPing = performance.now();
           else if (m.type === "task.target") {
             const { type: _, connectionId: __, ...target } = m;
             active.tasks.setTarget(target);
+            active.conversationTarget(target);
           } else if (m.type === "task.cancel")
             void active.tasks.cancel(m.sessionId);
           else
@@ -437,6 +577,8 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     shutdown.abort();
     if (reconnect) clearTimeout(reconnect);
     end();
+    // Save partial text now; the process may exit before the provider replies.
+    closing?.finish();
     relay?.close(1000, "Gateway stopped");
     setTimeout(() => relay?.terminate(), 2000).unref();
   };

@@ -219,10 +219,21 @@ A spoken "Gemini" means Antigravity unless you name or select another provider o
 Spoken requests start agent tasks, and speech can be misheard. Agents still ask for
 permission according to their own settings; permissions are answered only by clicking
 in Agent Deck, never by voice. The local dashboard shows these tasks but cannot answer
-or cancel them. Ending a call does not stop or retry a running task. Start voice again
-to see it, approve or cancel it; an unanswered permission request is denied after five
+or cancel them. Ending a call does not stop or retry a running task. Resume the same
+conversation to see it, approve or cancel it; an unanswered permission request is denied after five
 minutes. Request text, agent replies and permission details pass through the Deck relay,
 and spoken results are sent to OpenAI.
+
+#### Voice conversation history
+
+Transcripts and task outcomes are saved on this computer in
+`~/.open-agent-bridge/voice-conversations/<device>/` as private (0600) files. Audio and
+credentials are never saved. Resuming sends recent turns and a short excerpt of older ones
+to a new voice session; long histories are not recalled in full. Each conversation sees only
+its own tasks. Only the newest 50
+conversations are kept; starting more deletes the oldest. To erase history, stop
+`oab cloud voice` first (it caches open conversations and could write them again), then
+delete the folder.
 
 Keep this foreground command running while talking. Ctrl+C stops voice access.
 The browser sends audio directly to OpenAI; Deck relays signaling and captions.
