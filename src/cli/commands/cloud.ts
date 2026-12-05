@@ -32,6 +32,18 @@ export function registerCloudCommand(program: Command) {
       "--codex-auth <file>",
       "Codex OAuth credential file (defaults to ~/.codex/auth.json)",
     )
+    .option(
+      "--registry-url <url>",
+      "Running local gateway for voice tasks (loopback only)",
+      "http://127.0.0.1:4999",
+    )
+    .option(
+      "--workspace <dir>",
+      "Workspace for new voice tasks (defaults to the current directory)",
+    )
+    .option("--provider <provider>", "Default agent when none is named")
+    .option("--model <modelId>", "Default model (requires --provider)")
+    .option("--providers <list>", "Comma-separated agents voice may use")
     .action((options) =>
       run(async () => {
         const { cloudVoice } = await import("../../cloud/voice.js");

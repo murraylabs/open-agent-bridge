@@ -199,10 +199,29 @@ from `~/.codex/auth.json`, or the file given with `--codex-auth <file>`. It does
 copy or refresh that login, send it to Agent Deck, or fall back to an API key.
 If the login expires, sign in with Codex again and restart the connector.
 
-This uses the subscription `gpt-live-1.1-codex` route with Cove, as implemented by
-OpenClaw; it is distinct from the public GPT-Live API and its availability/contract
-can change. Your ChatGPT subscription limits apply. Voice currently supports
-conversation and captions only, not remote task execution or ChatGPT history.
+This uses the subscription `gpt-live-1.1-codex` route with Cove or Juniper; it is
+distinct from the public GPT-Live API and its availability/contract can change. Your
+ChatGPT subscription limits apply. ChatGPT history is not available.
+
+#### Voice tasks
+
+Ask for an agent by name, such as "ping Gemini Hydrogen". The connector sends the task
+to the registry already running on this computer (`oab registry start`) as an ACP task.
+Progress and the reply appear in Agent Deck and the local dashboard, and the reply is
+spoken. Follow up by selecting the session in Agent Deck or saying "follow up".
+
+- `--workspace <dir>`: where new tasks run. Defaults to the current directory. Neither
+  the browser nor the voice model can change it.
+- `--registry-url <url>`: loopback `http://` only. Default `http://127.0.0.1:4999`.
+- `--providers <list>`, `--provider <name>`, `--model <id>`: limit agents or set a default.
+
+Spoken requests start agent tasks, and speech can be misheard. Agents still ask for
+permission according to their own settings; permissions are answered only by clicking
+in Agent Deck, never by voice. The local dashboard shows these tasks but cannot answer
+or cancel them. Ending a call does not stop or retry a running task. Start voice again
+to see it, approve or cancel it; an unanswered permission request is denied after five
+minutes. Request text, agent replies and permission details pass through the Deck relay,
+and spoken results are sent to OpenAI.
 
 Keep this foreground command running while talking. Ctrl+C stops voice access.
 The browser sends audio directly to OpenAI; Deck relays signaling and captions.

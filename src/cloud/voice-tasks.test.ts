@@ -1,0 +1,273 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import { createAcpClient } from "./acp-client.js";
+import { VoiceCatalog } from "./voice-catalog.js";
+import { VoiceCallTasks } from "./voice-tasks.js";
+
+// A mock loopback registry so the real HTTP client, headers and bodies are exercised.
+const SESSION = "22222222-2222-4222-8222-222222222222";
+const RUN = "33333333-3333-4333-8333-333333333333";
+const PERMISSION = "44444444-4444-4444-8444-444444444444";
+let server: Server;
+let url: string;
+let calls: { path: string; body: any; identity?: string; header?: string }[];
+let permission: boolean, finished: boolean, stopped: boolean;
+let delegateReply: { status: number; body: string } | "drop" | undefined;
+let stopReason: string, response: string, slowClaude: boolean;
+let permissionDetails: string;
+
+const session = () => ({
+  id: SESSION,
+  provider: "antigravity",
+  title: "Voice: ping",
+  state: permission ? "awaiting_permission" : "running",
+  resumable: true,
+  ...(finished || stopped ? {} : { activeRunId: RUN }),
+  ...(permission
+    ? {
+        permission: {
+          id: PERMISSION,
+          title: "Run command",
+          details: permissionDetails,
+          options: [],
+        },
+      }
+    : {}),
+});
+const run = () => ({
+  id: RUN,
+  sessionId: SESSION,
+  state: stopped ? "cancelled" : finished ? "completed" : "running",
+  response: finished ? response : "",
+  ...(finished ? { stopReason } : {}),
+});
+
+beforeEach(async () => {
+  calls = [];
+  permission = finished = stopped = slowClaude = false;
+  delegateReply = undefined;
+  stopReason = "end_turn";
+  response = "PONG from Hydrogen";
+  permissionDetails = "ls";
+  server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : undefined;
+    const path = req.url!;
+    calls.push({
+      path,
+      body,
+      identity: req.headers["x-oab-identity"] as string,
+      header: req.headers["x-oab-acp"] as string,
+    });
+    if (path === "/acp/delegate" && delegateReply) {
+      if (delegateReply === "drop") return void req.socket.destroy();
+      res.statusCode = delegateReply.status;
+      return void res.end(delegateReply.body);
+    }
+    // An unrelated provider that never answers.
+    if (slowClaude && body?.provider === "claude") return;
+    let data: unknown = {};
+    if (path === "/acp/models")
+      data = {
+        provider: "antigravity",
+        availableModels: [
+          { modelId: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+        ],
+      };
+    else if (path === "/acp/sessions") data = [];
+    else if (path === "/acp/delegate" || path === "/acp/wait")
+      data = { session: session(), run: run() };
+    else if (path.endsWith("/permission")) permission = false;
+    else if (path.endsWith("/stop")) stopped = true;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(data));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  url = `http://127.0.0.1:${(server.address() as any).port}`;
+});
+afterEach(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+function setup(providers: ("antigravity" | "claude")[] = ["antigravity"]) {
+  const abort = new AbortController();
+  const messages: any[] = [];
+  const spoken: [string | undefined, string][] = [];
+  const client = createAcpClient(url, "cloud-voice:device");
+  const tasks = new VoiceCallTasks({
+    client,
+    catalog: new VoiceCatalog(client, providers, "/tmp"),
+    config: { workspace: "/tmp/work" },
+    connectionId: "11111111-1111-4111-8111-111111111111",
+    signal: abort.signal,
+    emit: (m) => messages.push(m),
+    say: (id, text) => spoken.push([id, text]),
+    pollMs: 5,
+  });
+  return { tasks, abort, messages, spoken };
+}
+const until = async (check: () => unknown) => {
+  for (let i = 0; i < 400 && !check(); i++)
+    await new Promise((r) => setTimeout(r, 5));
+  expect(check()).toBeTruthy();
+};
+const posted = (suffix: string) => calls.filter((c) => c.path.endsWith(suffix));
+
+describe("voice task lifecycle", () => {
+  it("delegates once with owned identity and returns the actual reply", async () => {
+    const { tasks, messages, spoken } = setup();
+    finished = true;
+    await tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await until(() => messages.some((m) => m.state === "completed"));
+    expect(posted("/delegate")).toHaveLength(1);
+    expect(posted("/delegate")[0]!.body).toMatchObject({
+      provider: "antigravity",
+      modelId: "gemini-4-hydrogen",
+      cwd: "/tmp/work",
+      requestId: "voice:11111111-1111-4111-8111-111111111111:item_1",
+    });
+    expect(
+      calls.every(
+        (c) => c.identity === "cloud-voice:device" && c.header === "1",
+      ),
+    ).toBe(true);
+    expect(spoken).toContainEqual([
+      "item_1",
+      expect.stringContaining("PONG from Hydrogen"),
+    ]);
+  });
+  it("waits for an explicit click before approving", async () => {
+    const { tasks, messages } = setup();
+    permission = true;
+    await tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await until(() => messages.some((m) => m.type === "task.permission"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posted("/permission")).toHaveLength(0);
+    expect(messages.filter((m) => m.type === "task.permission")).toHaveLength(
+      1,
+    );
+    await tasks.permission(RUN, PERMISSION, true);
+    expect(posted("/permission")).toHaveLength(0);
+    await tasks.permission(SESSION, PERMISSION, true);
+    expect(posted("/permission")[0]!.body).toEqual({
+      permissionId: PERMISSION,
+      allow: true,
+    });
+    finished = true;
+    await until(() => messages.some((m) => m.state === "completed"));
+    expect(
+      messages.filter((m) => m.type === "task.permission.resolved"),
+    ).toMatchObject([{ decision: "allowed" }]);
+  });
+  it("cancels only tracked sessions and reports it honestly", async () => {
+    const { tasks, messages } = setup();
+    await tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await tasks.cancel(PERMISSION);
+    expect(posted("/stop")).toHaveLength(0);
+    await tasks.cancel(SESSION);
+    await until(() => messages.some((m) => m.state === "cancelled"));
+    expect(posted("/delegate")).toHaveLength(1);
+  });
+  it("detaches on call end without stopping, retrying or answering", async () => {
+    const { tasks, abort, spoken, messages } = setup();
+    await tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await until(() => messages.some((m) => m.type === "task.state"));
+    abort.abort();
+    const count = messages.length;
+    finished = true;
+    await tasks.cancel(SESSION);
+    await tasks.permission(SESSION, PERMISSION, true);
+    await tasks.delegation("item_2", "ping Gemini Hydrogen");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(posted("/stop")).toHaveLength(0);
+    expect(posted("/permission")).toHaveLength(0);
+    expect(posted("/delegate")).toHaveLength(1);
+    expect(messages).toHaveLength(count);
+    expect(spoken).toHaveLength(0);
+  });
+  it("reports an unknown outcome unless the gateway clearly refused", async () => {
+    for (const reply of [
+      { status: 202, body: "{truncated" },
+      { status: 202, body: "{}" },
+      { status: 500, body: '{"error":"boom"}' },
+      "drop" as const,
+      { status: 409, body: '{"error":"busy"}' },
+    ]) {
+      delegateReply = reply;
+      const { tasks, messages } = setup();
+      await tasks.delegation("item_1", "ping Gemini Hydrogen");
+      expect(messages.at(-1).message).toContain(
+        reply !== "drop" && reply.status === 409
+          ? "did not start the task: busy"
+          : "Could not confirm",
+      );
+    }
+  });
+  it("reports truncated and refused runs honestly", async () => {
+    finished = true;
+    for (const [reason, state] of [
+      ["max_tokens", "incomplete"],
+      ["refusal", "refused"],
+    ] as const) {
+      stopReason = reason;
+      const { tasks, messages, spoken } = setup();
+      await tasks.delegation("item_1", "ping Gemini Hydrogen");
+      await until(() => spoken.length);
+      expect(messages.find((m) => m.type === "task.state")).toMatchObject({
+        state,
+        stopReason: reason,
+      });
+      expect(spoken[0]![1]).toContain("did not finish normally");
+    }
+  });
+  it("does not wait for unrelated providers", async () => {
+    slowClaude = true;
+    finished = true;
+    for (const text of [
+      "ping Gemini Hydrogen",
+      '{"task":"ping","provider":"antigravity","modelId":"gemini-4-hydrogen"}',
+    ]) {
+      const { tasks, abort } = setup(["claude", "antigravity"]);
+      await tasks.delegation("item_1", text);
+      abort.abort();
+    }
+    const { tasks, abort } = setup(["antigravity", "claude"]);
+    tasks.setTarget({ provider: "antigravity" });
+    await tasks.delegation("item_1", "add a unit test");
+    abort.abort();
+    expect(posted("/delegate")).toHaveLength(3);
+    expect(posted("/delegate")[1]!.body.title).toBe("Voice: ping");
+  });
+  it("stops waiting for discovery when the call ends", async () => {
+    slowClaude = true;
+    const { tasks, abort } = setup(["claude"]);
+    const pending = tasks.delegation("item_1", "ping Claude");
+    await until(() => posted("/models").length);
+    abort.abort();
+    await pending;
+    expect(posted("/delegate")).toHaveLength(0);
+  });
+  it("bounds escaped multibyte task frames and marks cuts", async () => {
+    const heavy = '漢"\\\n\u{1F600}'.repeat(3000);
+    permission = true;
+    permissionDetails = heavy;
+    const first = setup();
+    await first.tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await until(() => first.messages.some((m) => m.type === "task.permission"));
+    first.abort.abort();
+    permission = false;
+    finished = true;
+    response = heavy;
+    const second = setup();
+    await second.tasks.delegation("item_1", "ping Gemini Hydrogen");
+    await until(() => second.messages.some((m) => m.state === "completed"));
+    for (const m of [...first.messages, ...second.messages])
+      expect(Buffer.byteLength(JSON.stringify(m))).toBeLessThanOrEqual(15_000);
+    expect(
+      first.messages.find((m) => m.type === "task.permission").details,
+    ).toMatch(/\[Truncated\]$/);
+  });
+});

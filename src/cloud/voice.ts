@@ -4,7 +4,22 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { z } from "zod";
+import { realpathSync, statSync } from "node:fs";
+import { ACP_PROVIDERS, type AcpProvider } from "../acp/types.js";
+import {
+  createAcpClient,
+  DEFAULT_REGISTRY_URL,
+  validateLoopbackRegistryUrl,
+} from "./acp-client.js";
 import { readCredentials } from "./login.js";
+import { VoiceCatalog } from "./voice-catalog.js";
+import {
+  chunkContextAppend,
+  extractDelegation,
+  voiceInstructions,
+  voiceTarget,
+} from "./voice-router.js";
+import { VoiceCallTasks } from "./voice-tasks.js";
 
 export const voiceMessage = z.discriminatedUnion("type", [
   z
@@ -13,6 +28,27 @@ export const voiceMessage = z.discriminatedUnion("type", [
       connectionId: z.string().uuid(),
       sdp: z.string().startsWith("v=0").max(64000),
       voice: z.enum(["cove", "juniper"]).optional(),
+      target: voiceTarget.optional(),
+    })
+    .strict(),
+  voiceTarget.extend({
+    type: z.literal("task.target"),
+    connectionId: z.string().uuid(),
+  }),
+  z
+    .object({
+      type: z.literal("task.permission"),
+      connectionId: z.string().uuid(),
+      sessionId: z.string().uuid(),
+      permissionId: z.string().uuid(),
+      allow: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("task.cancel"),
+      connectionId: z.string().uuid(),
+      sessionId: z.string().uuid(),
     })
     .strict(),
   z
@@ -47,13 +83,82 @@ export async function readVoiceAuth(file: string) {
     );
   }
 }
-export async function cloudVoice(options: { codexAuth?: string }) {
+export interface CloudVoiceOptions {
+  codexAuth?: string;
+  registryUrl?: string;
+  workspace?: string;
+  provider?: string;
+  model?: string;
+  providers?: string;
+}
+/** Task settings come only from local CLI flags, never from the browser or voice model. */
+export function voiceTaskOptions(options: CloudVoiceOptions) {
+  const provider = (value: string) => {
+    if (!(ACP_PROVIDERS as readonly string[]).includes(value))
+      throw new Error(
+        `Unknown provider "${value}". Choose from: ${ACP_PROVIDERS.join(", ")}`,
+      );
+    return value as AcpProvider;
+  };
+  const preferred: AcpProvider[] = [
+    "antigravity",
+    "claude",
+    "codex",
+    "opencode",
+    "pi",
+    "devin",
+  ];
+  const providers = options.providers
+    ? [...new Set(options.providers.split(",").map((p) => provider(p.trim())))]
+    : preferred;
+  const defaultProvider = options.provider
+    ? provider(options.provider)
+    : undefined;
+  if (defaultProvider && !providers.includes(defaultProvider))
+    throw new Error("--provider must be included in --providers");
+  if (options.model && !defaultProvider)
+    throw new Error("--model requires --provider");
+  const workspace = realpathSync(options.workspace ?? process.cwd());
+  if (!statSync(workspace).isDirectory())
+    throw new Error("--workspace must be a directory");
+  return {
+    registryUrl: validateLoopbackRegistryUrl(
+      options.registryUrl ?? DEFAULT_REGISTRY_URL,
+    ),
+    workspace,
+    providers,
+    provider: defaultProvider,
+    modelId: options.model,
+  };
+}
+export async function cloudVoice(options: CloudVoiceOptions) {
+  const config = voiceTaskOptions(options);
   const credentials = await readCredentials();
   if (!credentials) throw new Error("Run oab cloud login first.");
   const authFile = options.codexAuth ?? join(homedir(), ".codex", "auth.json");
   await readVoiceAuth(authFile);
   const url = new URL("/api/device/voice", credentials.serviceUrl);
   url.protocol = "wss:";
+  const client = createAcpClient(
+    config.registryUrl,
+    `cloud-voice:${credentials.device.id}`,
+  );
+  const shutdown = new AbortController();
+  const catalog = new VoiceCatalog(
+    client,
+    config.providers,
+    config.workspace,
+    shutdown.signal,
+  );
+  console.log(`Voice tasks run in ${config.workspace}`);
+  try {
+    await client.sessions();
+    void catalog.ensureAll(() => void active?.tasks.publishCatalog());
+  } catch {
+    console.error(
+      `Local gateway is not reachable at ${config.registryUrl}. Start it with: oab registry start. Voice tasks are unavailable until then.`,
+    );
+  }
   let stopping = false,
     relay: WebSocket | undefined,
     reconnect: ReturnType<typeof setTimeout> | undefined;
@@ -65,6 +170,8 @@ export async function cloudVoice(options: { codexAuth?: string }) {
         lastPing: number;
         started: number;
         timer: ReturnType<typeof setInterval>;
+        tasks: VoiceCallTasks;
+        say: (delegationId: string | undefined, text: string) => void;
       }
     | undefined;
   const send = (m: unknown) => {
@@ -87,14 +194,43 @@ export async function cloudVoice(options: { codexAuth?: string }) {
     id: string,
     sdp: string,
     voice: "cove" | "juniper" = "cove",
+    target?: z.infer<typeof voiceTarget>,
   ) => {
     if (active) {
       send({ type: "error", connectionId: id });
       return;
     }
+    const abort = new AbortController();
+    const say = (delegationId: string | undefined, text: string) => {
+      const socket = call.socket;
+      if (active !== call || socket?.readyState !== WebSocket.OPEN) return;
+      for (const chunk of chunkContextAppend(text))
+        socket.send(
+          JSON.stringify({
+            type: delegationId
+              ? "delegation.context.append"
+              : "session.context.append",
+            ...(delegationId ? { delegation_item_id: delegationId } : {}),
+            channel: "speakable",
+            content: [{ type: "input_text", text: chunk }],
+          }),
+        );
+    };
     const call = {
       id,
-      abort: new AbortController(),
+      abort,
+      say,
+      tasks: new VoiceCallTasks({
+        client,
+        catalog,
+        config,
+        connectionId: id,
+        signal: abort.signal,
+        say,
+        emit: (message) => {
+          if (active === call) send({ ...message, connectionId: id });
+        },
+      }),
       lastPing: performance.now(),
       started: performance.now(),
       timer: setInterval(() => {
@@ -107,6 +243,7 @@ export async function cloudVoice(options: { codexAuth?: string }) {
       socket: undefined as WebSocket | undefined,
     };
     active = call;
+    call.tasks.setTarget(target);
     try {
       const auth = await readVoiceAuth(authFile);
       const headers = {
@@ -117,6 +254,12 @@ export async function cloudVoice(options: { codexAuth?: string }) {
         "thread-id": randomUUID(),
         "x-session-id": randomUUID(),
       };
+      // A slow local registry must not delay audio setup.
+      const sessions = await client
+        .sessions(
+          AbortSignal.any([call.abort.signal, AbortSignal.timeout(1500)]),
+        )
+        .catch(() => []);
       const result = await fetch(
         "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",
         {
@@ -133,8 +276,11 @@ export async function cloudVoice(options: { codexAuth?: string }) {
               model: "gpt-live-1.1-codex",
               audio: { output: { voice } },
               delegation: { type: "client" },
-              instructions:
-                "You are the voice assistant in Agent Deck. Speak naturally and concisely. This preview supports conversation only. You cannot execute tasks, inspect files or access gateways yet. Explain that honestly if asked; never claim work was started or completed. You have no access to prior ChatGPT conversations or memories.",
+              instructions: voiceInstructions(
+                catalog.models(),
+                config.providers,
+                sessions,
+              ),
             },
           }),
         },
@@ -184,23 +330,10 @@ export async function cloudVoice(options: { codexAuth?: string }) {
                 text: e.item.text.slice(0, 4000),
               });
           } else if (e.type === "session.closed") end();
-          else if (
-            e.type === "delegation.created" &&
-            typeof e.item?.id === "string"
-          ) {
-            socket.send(
-              JSON.stringify({
-                type: "delegation.context.append",
-                delegation_item_id: e.item.id,
-                channel: "speakable",
-                content: [
-                  {
-                    type: "input_text",
-                    text: "No task was executed. Remote task execution is not available in this voice preview.",
-                  },
-                ],
-              }),
-            );
+          else {
+            const delegation = extractDelegation(e);
+            if (delegation)
+              void call.tasks.delegation(delegation.id, delegation.text);
           }
         } catch {
           /* Ignore malformed upstream frames; never log raw frames. */
@@ -225,6 +358,9 @@ export async function cloudVoice(options: { codexAuth?: string }) {
         throw new Error("Invalid voice connection response.");
       send({ type: "answer", connectionId: id, sdp: answer });
       console.log("Subscription voice connected (maximum 10 minutes).");
+      void call.tasks.publishCatalog();
+      void call.tasks.attach();
+      void catalog.ensureAll(() => void call.tasks.publishCatalog());
     } catch (error) {
       if (active === call) {
         console.error(
@@ -266,10 +402,18 @@ export async function cloudVoice(options: { codexAuth?: string }) {
       if (binary) return;
       try {
         const m = voiceMessage.parse(JSON.parse(raw.toString()));
-        if (m.type === "start") void start(m.connectionId, m.sdp, m.voice);
+        if (m.type === "start")
+          void start(m.connectionId, m.sdp, m.voice, m.target);
         else if (active?.id === m.connectionId) {
           if (m.type === "end") end();
-          else active.lastPing = performance.now();
+          else if (m.type === "keepalive") active.lastPing = performance.now();
+          else if (m.type === "task.target") {
+            const { type: _, connectionId: __, ...target } = m;
+            active.tasks.setTarget(target);
+          } else if (m.type === "task.cancel")
+            void active.tasks.cancel(m.sessionId);
+          else
+            void active.tasks.permission(m.sessionId, m.permissionId, m.allow);
         }
       } catch {
         console.error("Invalid Deck voice message rejected.");
@@ -290,6 +434,7 @@ export async function cloudVoice(options: { codexAuth?: string }) {
   };
   const stop = () => {
     stopping = true;
+    shutdown.abort();
     if (reconnect) clearTimeout(reconnect);
     end();
     relay?.close(1000, "Gateway stopped");

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { voiceMessage, readVoiceAuth } from "./voice.js";
+import { voiceMessage, readVoiceAuth, voiceTaskOptions } from "./voice.js";
 describe("cloud voice", () => {
   it("accepts only bounded signaling messages, never paths or arbitrary commands", () => {
     const base = {
@@ -27,6 +27,38 @@ describe("cloud voice", () => {
     expect(
       voiceMessage.safeParse({ ...base, connectionId: "../other" }).success,
     ).toBe(false);
+  });
+  it("bounds task controls and takes task settings only from local flags", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const permission = {
+      type: "task.permission",
+      connectionId: id,
+      sessionId: id,
+      permissionId: id,
+      allow: true,
+    };
+    expect(voiceMessage.safeParse(permission).success).toBe(true);
+    for (const bad of [
+      { ...permission, allow: "yes" },
+      { ...permission, sessionId: "../x" },
+      { type: "task.target", connectionId: id, cwd: "/etc" },
+      { type: "task.cancel", connectionId: id, sessionId: id, url: "x" },
+      { type: "start", connectionId: id, sdp: "v=0", target: { cwd: "/" } },
+    ])
+      expect(voiceMessage.safeParse(bad).success).toBe(false);
+    expect(
+      voiceMessage.safeParse({
+        type: "task.target",
+        connectionId: id,
+        provider: "claude",
+      }).success,
+    ).toBe(true);
+    expect(voiceTaskOptions({}).registryUrl).toBe("http://127.0.0.1:4999");
+    expect(() => voiceTaskOptions({ provider: "shell" })).toThrow();
+    expect(() => voiceTaskOptions({ model: "x" })).toThrow("--provider");
+    expect(() =>
+      voiceTaskOptions({ registryUrl: "http://example.com" }),
+    ).toThrow("loopback");
   });
   it("requires current OAuth credentials and does not accept an API key fallback", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oab-voice-"));
