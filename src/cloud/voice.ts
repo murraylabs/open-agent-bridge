@@ -12,6 +12,7 @@ export const voiceMessage = z.discriminatedUnion("type", [
       type: z.literal("start"),
       connectionId: z.string().uuid(),
       sdp: z.string().startsWith("v=0").max(64000),
+      voice: z.enum(["cove", "juniper"]).optional(),
     })
     .strict(),
   z
@@ -82,7 +83,11 @@ export async function cloudVoice(options: { codexAuth?: string }) {
     } else call.socket?.terminate();
     send({ type: "ended", connectionId: call.id });
   };
-  const start = async (id: string, sdp: string) => {
+  const start = async (
+    id: string,
+    sdp: string,
+    voice: "cove" | "juniper" = "cove",
+  ) => {
     if (active) {
       send({ type: "error", connectionId: id });
       return;
@@ -126,7 +131,7 @@ export async function cloudVoice(options: { codexAuth?: string }) {
             sdp,
             session: {
               model: "gpt-live-1.1-codex",
-              audio: { output: { voice: "cove" } },
+              audio: { output: { voice } },
               delegation: { type: "client" },
               instructions:
                 "You are the voice assistant in Agent Deck. Speak naturally and concisely. This preview supports conversation only. You cannot execute tasks, inspect files or access gateways yet. Explain that honestly if asked; never claim work was started or completed. You have no access to prior ChatGPT conversations or memories.",
@@ -261,7 +266,7 @@ export async function cloudVoice(options: { codexAuth?: string }) {
       if (binary) return;
       try {
         const m = voiceMessage.parse(JSON.parse(raw.toString()));
-        if (m.type === "start") void start(m.connectionId, m.sdp);
+        if (m.type === "start") void start(m.connectionId, m.sdp, m.voice);
         else if (active?.id === m.connectionId) {
           if (m.type === "end") end();
           else active.lastPing = performance.now();

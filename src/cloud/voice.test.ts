@@ -11,6 +11,12 @@ describe("cloud voice", () => {
       sdp: "v=0\r\n",
     };
     expect(voiceMessage.safeParse(base).success).toBe(true);
+    expect(voiceMessage.safeParse({ ...base, voice: "juniper" }).success).toBe(
+      true,
+    );
+    expect(
+      voiceMessage.safeParse({ ...base, voice: "unsupported" }).success,
+    ).toBe(false);
     expect(
       voiceMessage.safeParse({ ...base, command: "execute" }).success,
     ).toBe(false);
