@@ -162,7 +162,7 @@ export function voiceTaskOptions(options: CloudVoiceOptions) {
     modelId: options.model,
   };
 }
-export async function cloudVoice(options: CloudVoiceOptions) {
+export async function cloudVoice(options: CloudVoiceOptions, handleSignals = true) {
   const config = voiceTaskOptions(options);
   const credentials = await readCredentials();
   if (!credentials) throw new Error("Run oab cloud login first.");
@@ -641,7 +641,10 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     relay?.close(1000, "Gateway stopped");
     setTimeout(() => relay?.terminate(), 2000).unref();
   };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  if (handleSignals) {
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  }
   connect();
+  return stop;
 }

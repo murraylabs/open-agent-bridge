@@ -31,6 +31,29 @@ pnpm build:all
 node dist/cli/index.js registry start --port 4999
 ```
 
+### One-command startup (source preview)
+
+Run the registry, dashboard and Agent Deck voice together in one terminal:
+
+```bash
+node dist/cli/index.js start --port 4999 --workspace /absolute/path/to/project
+# Installed CLI, once this preview is released:
+oab start --port 4999 --workspace /absolute/path/to/project
+```
+
+`--workspace` is required and sets the working directory for new voice tasks. If
+paired with `oab cloud login`, voice starts using your local Codex login; otherwise
+the registry and dashboard run with instructions for enabling voice. Use `--no-voice`
+for local-only operation. Provider, model and Codex-auth options match `cloud voice`.
+A healthy registry already on that port is reused. Ctrl+C stops voice and only a
+registry this command started; a reused registry stays running. Startup errors clean
+up the services created by this command.
+
+When switching from two terminals, stop the old `cloud voice` first to avoid competing
+voice connections. Stop the old registry too if you want this command to own both.
+The separate `registry start`, `cloud voice` and background `up` commands still work.
+Saved registry data remains under `~/.open-agent-bridge`; `--workspace` does not relocate it.
+
 ## Connect a master agent
 
 Configure the caller's MCP client with this stdio server (replace the path with your checkout):
@@ -193,7 +216,8 @@ Provider icons use the MIT-licensed [Lobe Icons](https://github.com/lobehub/lobe
 
 #### Agent Deck subscription voice (source preview)
 
-After `oab cloud login`, run `oab cloud voice` to enable voice conversation from your
+After `oab cloud login`, run `oab start --workspace /path/to/project` (source preview),
+or use `oab cloud voice` alongside a running registry, to enable voice conversation from your
 Agent Deck gateway card. The connector reads your current local Codex ChatGPT login
 from `~/.codex/auth.json`, or the file given with `--codex-auth <file>`. It does not
 copy or refresh that login, send it to Agent Deck, or fall back to an API key.

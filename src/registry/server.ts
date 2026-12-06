@@ -80,6 +80,7 @@ export class RegistryServer {
   private channelStore = new ChannelStore();
   private app = express();
   private httpServer: ReturnType<typeof createServer> | null = null;
+  private webSocketServer?: WebSocketServer;
   private healthCheckTimer: NodeJS.Timeout | null = null;
   private ackSweepTimer: NodeJS.Timeout | null = null;
   private wsClients = new Set<WebSocket>();
@@ -412,6 +413,7 @@ export class RegistryServer {
 
     // WebSocket server on /ws path
     const wss = new WebSocketServer({ server: this.httpServer, path: "/ws" });
+    this.webSocketServer = wss;
 
     // WebSocket keepalive: ping every 15s, terminate if no pong within 15s.
     // Worst-case zombie window is ~30s (one missed cycle + the next), versus
@@ -650,9 +652,16 @@ export class RegistryServer {
       ws.terminate();
     }
     this.wsClients.clear();
-
-    await new Promise<void>((resolve, reject) => {
-      this.httpServer?.close((err) => (err ? reject(err) : resolve()));
-    });
+    if (this.webSocketServer) {
+      await new Promise<void>((resolve) => this.webSocketServer!.close(() => resolve()));
+      this.webSocketServer = undefined;
+    }
+    if (this.httpServer) {
+      await new Promise<void>((resolve, reject) => {
+        this.httpServer!.close((err) =>
+          err && (err as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING" ? reject(err) : resolve());
+      });
+      this.httpServer = null;
+    }
   }
 }

@@ -13,3 +13,23 @@
 - `prune`: remove stale caller registrations.
 
 The CLI reads `~/.open-agent-bridge/.env` automatically. See the README for migration from removed A2A, plugin injection and HTTP/SSE MCP commands.
+
+## `oab start` (source preview)
+
+Runs the registry/dashboard and paired Agent Deck voice together in the foreground.
+
+```bash
+oab start --port 4999 --workspace /absolute/path/to/project
+```
+
+- `--workspace <dir>`: required; existing directory for new voice tasks.
+- `-p, --port <number>`: registry port, default 4999.
+- `--no-voice`: run only the local registry/dashboard, without reading cloud credentials.
+- `--codex-auth <file>`, `--providers <list>`, `--provider <name>`, `--model <id>`:
+  same voice options as `cloud voice`.
+
+A registry already listening on the port is reused and never stopped by this command.
+Ctrl+C stops the services this command started. An unpaired gateway runs locally and
+prints pairing instructions. Invalid voice credentials cause startup to fail and clean
+up a newly started registry. Stop any separately running `cloud voice` before switching.
+Registry data remains under `~/.open-agent-bridge`; `--workspace` does not relocate it.
