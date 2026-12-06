@@ -216,6 +216,15 @@ A spoken "Gemini" means Antigravity unless you name or select another provider o
 - `--registry-url <url>`: loopback `http://` only. Default `http://127.0.0.1:4999`.
 - `--providers <list>`, `--provider <name>`, `--model <id>`: limit agents or set a default.
 
+Questions about the gateway itself ("list gateway sessions", "what do you know about this
+gateway?", or a session ID) are answered directly and read-only from the local registry,
+without starting any agent. They can show sessions started by any client on this gateway.
+Looking up a session does not add it to the conversation or grant control over it.
+Sessions already linked to this conversation can still receive follow-ups; approvals
+and cancellation require clicks in Agent Deck. The voice assistant starts each call with a short
+overview (gateway name, platform, workspace folder name, enabled agents, session counts and
+the newest sessions); it cannot see your screen or earlier ChatGPT conversations.
+
 Spoken requests start agent tasks, and speech can be misheard. Agents still ask for
 permission according to their own settings; permissions are answered only by clicking
 in Agent Deck, never by voice. The local dashboard shows these tasks but cannot answer

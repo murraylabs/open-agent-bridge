@@ -5,8 +5,18 @@ import { AcpRejected, type AcpClient } from "./acp-client.js";
 import type { VoiceCatalog } from "./voice-catalog.js";
 import { clipBytes, type Conversation, type TaskRef } from "./voice-history.js";
 import {
+  formatDetail,
+  formatOverview,
+  formatSessions,
+  plainQuery,
+  structuredQuery,
+  type Query,
+} from "./voice-queries.js";
+import {
   classifyRunOutcome,
   discoveryPlan,
+  matchModels,
+  mentionedProviders,
   resolveRoute,
   type TaskState,
   type VoiceTarget,
@@ -33,6 +43,7 @@ function fit(message: Record<string, unknown>, field: string) {
 }
 
 export interface VoiceTaskConfig {
+  gateway?: { name?: string; platform?: string };
   workspace: string;
   provider?: AcpProvider;
   modelId?: string;
@@ -42,7 +53,10 @@ export interface VoiceTaskDeps {
   catalog: VoiceCatalog;
   config: VoiceTaskConfig;
   connectionId: string;
-  /** Only this conversation's sessions and tasks are visible to the call. */
+  /**
+   * Scopes what this call can act on: follow-ups, task watching and the catalog use only
+   * this conversation's own sessions. Read-only questions may look at any session.
+   */
   conversation: Conversation;
   signal: AbortSignal;
   /** Send a bounded message to the browser through the relay. */
@@ -204,12 +218,65 @@ export class VoiceCallTasks {
       );
       return Promise.resolve();
     }
+    // Read-only questions are answered here: no model routing, task slot or history entry.
+    const query = this.query(text);
+    if (query) return this.answer(delegationId, query);
     // Route one at a time so concurrency and session checks see earlier submissions.
     this.queue = this.queue
       .then(() => this.submit(delegationId, text))
       // One failed submission must not block later requests.
       .catch(() => console.error("Voice task submission failed."));
     return this.queue;
+  }
+
+  private query(text: string): Query | undefined {
+    const structured = structuredQuery(text);
+    if (structured) return structured;
+    const namesAgent =
+      mentionedProviders(text).length > 0 ||
+      matchModels(text, this.deps.catalog.models()).length > 0 ||
+      /\b(gemini|claude|gpt)\b/i.test(text);
+    return plainQuery(text, namesAgent);
+  }
+
+  /** Looks up registry state only. Queried sessions are never linked to this conversation. */
+  private async answer(delegationId: string, query: Query) {
+    const { client, signal, config, catalog, conversation } = this.deps;
+    const clean = (text: string, max: number) => this.clean(text, max);
+    let text: string;
+    try {
+      if (query.kind === "invalid") text = query.message;
+      else if (query.kind === "session")
+        text = formatDetail(
+          await client.readSession(query.sessionId, signal),
+          clean,
+          conversation.data.linkedSessionIds.includes(query.sessionId),
+        );
+      else {
+        const sessions = await client.allSessions(signal);
+        text =
+          query.kind === "sessions"
+            ? formatSessions(sessions, query.cursor, clean)
+            : formatOverview(
+                {
+                  ...config.gateway,
+                  workspace: config.workspace,
+                  providers: catalog.providers,
+                  provider: config.provider,
+                  modelId: config.modelId,
+                },
+                sessions,
+                clean,
+                conversation.data.linkedSessionIds.length,
+              );
+      }
+    } catch (error) {
+      text =
+        error instanceof AcpRejected
+          ? "No session with that ID exists on this gateway."
+          : "The local gateway could not be reached or gave an unexpected answer. Nothing was changed.";
+    }
+    if (!signal.aborted) this.deps.say(delegationId, text);
   }
 
   private async submit(delegationId: string, text: string) {

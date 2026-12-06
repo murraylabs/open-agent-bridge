@@ -55,6 +55,7 @@ export function createAcpClient(registryUrl: string, identity: string) {
     body: unknown,
     timeout: number,
     signal?: AbortSignal,
+    anonymous = false,
   ): Promise<T> {
     const deadline = AbortSignal.timeout(timeout);
     const response = await fetch(`${origin}/acp${path}`, {
@@ -62,7 +63,8 @@ export function createAcpClient(registryUrl: string, identity: string) {
       redirect: "error",
       headers: {
         "X-OAB-ACP": "1",
-        "X-OAB-Identity": identity,
+        // Only the fixed read-only GETs below go without an identity (all sessions).
+        ...(anonymous ? {} : { "X-OAB-Identity": identity }),
         "Content-Type": "application/json",
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -113,6 +115,38 @@ export function createAcpClient(registryUrl: string, identity: string) {
         signal,
       );
       if (!Array.isArray(data))
+        throw new Error("Local gateway returned an unexpected response");
+      return data;
+    },
+    /** Read-only: every session on the gateway, whoever started it. */
+    allSessions: async (signal?: AbortSignal) => {
+      const data = await request<AcpSession[]>(
+        "/sessions",
+        undefined,
+        10_000,
+        signal,
+        true,
+      );
+      if (!Array.isArray(data))
+        throw new Error("Local gateway returned an unexpected response");
+      return data;
+    },
+    /** Read-only: one session of any identity. Never used to change anything. */
+    readSession: async (id: string, signal?: AbortSignal) => {
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          id,
+        )
+      )
+        throw new AcpRejected("Invalid session ID");
+      const data = await request<AcpDetail>(
+        session(id),
+        undefined,
+        10_000,
+        signal,
+        true,
+      );
+      if (typeof data?.session?.id !== "string" || !Array.isArray(data.runs))
         throw new Error("Local gateway returned an unexpected response");
       return data;
     },

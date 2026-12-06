@@ -10,6 +10,7 @@ import { VoiceCallTasks } from "./voice-tasks.js";
 
 // A mock loopback registry so the real HTTP client, headers and bodies are exercised.
 const SESSION = "22222222-2222-4222-8222-222222222222";
+const MISSING = "55555555-5555-4555-8555-555555555555";
 const RUN = "33333333-3333-4333-8333-333333333333";
 const PERMISSION = "44444444-4444-4444-8444-444444444444";
 let server: Server;
@@ -25,6 +26,10 @@ const session = () => ({
   id: SESSION,
   provider: "antigravity",
   title: "Voice: ping",
+  identity: "cloud-voice:device",
+  cwd: "/tmp/work",
+  createdAt: 1,
+  updatedAt: Date.now(),
   state: permission ? "awaiting_permission" : "running",
   resumable: true,
   ...(finished || stopped ? {} : { activeRunId: RUN }),
@@ -75,6 +80,10 @@ beforeEach(async () => {
     }
     // An unrelated provider that never answers.
     if (slowClaude && body?.provider === "claude") return;
+    if (path === `/acp/sessions/${MISSING}`) {
+      res.statusCode = 404;
+      return void res.end('{"error":"ACP session not found"}');
+    }
     let data: unknown = {};
     if (path === "/acp/models")
       data = {
@@ -351,5 +360,98 @@ describe("voice task lifecycle", () => {
     await tasks.delegation("item_2", "ping Gemini Hydrogen");
     expect(posted("/delegate")).toHaveLength(2);
     expect(messages.at(-1).message).toContain("did not start the task: busy");
+  });
+  it("answers gateway questions read-only, without a model, task or link", async () => {
+    sessionList = [
+      { ...session(), identity: "someone-else", title: "Not ours" },
+    ];
+    const { tasks, spoken, messages, conversation } = setup();
+    await tasks.delegation("q1", "list gateway sessions");
+    await tasks.delegation("q2", '{"query":"overview"}');
+    await tasks.delegation(
+      "q3",
+      `{"query":"session","sessionId":"${SESSION}"}`,
+    );
+    await tasks.delegation(
+      "q3",
+      `{"query":"session","sessionId":"${SESSION}"}`,
+    );
+    expect(spoken.map(([id]) => id)).toEqual(["q1", "q2", "q3"]);
+    expect(spoken[0]![1]).toContain("Not ours");
+    expect(spoken[1]![1]).toContain("1 total");
+    expect(spoken[2]![1]).toContain("read-only snapshot");
+    // Reads omit the identity header; nothing else does.
+    const reads = calls.filter((c) => c.identity === undefined);
+    expect(reads.map((c) => c.path)).toEqual([
+      "/acp/sessions",
+      "/acp/sessions",
+      `/acp/sessions/${SESSION}`,
+    ]);
+    expect(spoken[2]![1]).toContain("not part of this conversation");
+    expect(posted("/delegate")).toHaveLength(0);
+    expect(posted("/models")).toHaveLength(0);
+    expect(messages).toHaveLength(0);
+    expect(conversation.data).toMatchObject({
+      linkedSessionIds: [],
+      tasks: [],
+      messages: [],
+    });
+    // The queried session gives no authority to follow up, cancel or approve.
+    await tasks.delegation(
+      "t1",
+      JSON.stringify({ task: "do more", sessionId: SESSION }),
+    );
+    await tasks.cancel(SESSION);
+    await tasks.permission(SESSION, PERMISSION, true);
+    expect(posted("/delegate")).toHaveLength(0);
+    expect(posted("/stop")).toHaveLength(0);
+    expect(posted("/permission")).toHaveLength(0);
+  });
+  it("reports unknown sessions, bad requests and outages plainly", async () => {
+    const { tasks, spoken } = setup();
+    await tasks.delegation(
+      "q1",
+      `{"query":"session","sessionId":"${MISSING}"}`,
+    );
+    await tasks.delegation("q2", '{"query":"session","sessionId":"../x"}');
+    await tasks.delegation("q3", '{"query":"sessions","cursor":-5}');
+    expect(spoken[0]![1]).toContain("No session with that ID");
+    expect(spoken[1]![1]).toContain("not valid");
+    expect(spoken[2]![1]).toContain("not valid");
+    expect(calls.map((c) => c.path)).toEqual([`/acp/sessions/${MISSING}`]);
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await tasks.delegation("q4", '{"query":"overview"}');
+    expect(spoken[3]![1]).toContain("Nothing was changed");
+  });
+  it("still sends agent requests to a model, even when they mention sessions", async () => {
+    finished = true;
+    const { tasks, messages } = setup();
+    await tasks.delegation(
+      "t1",
+      "ask Gemini Hydrogen to list the sessions in the code",
+    );
+    await until(() => messages.some((m) => m.state === "completed"));
+    expect(posted("/delegate")).toHaveLength(1);
+  });
+  it("labels a session of this conversation as its own", async () => {
+    const { tasks, spoken, conversation } = setup();
+    conversation.confirmTask("voice:x", SESSION, RUN);
+    await tasks.delegation(
+      "q1",
+      `{"query":"session","sessionId":"${SESSION}"}`,
+    );
+    expect(spoken[0]![1]).toContain("session in this conversation");
+  });
+  it("does not treat change requests as read-only questions", async () => {
+    const { tasks, spoken } = setup();
+    await tasks.delegation("q1", `delete session ${SESSION}`);
+    await tasks.delegation("q2", "fix list sessions in the file");
+    // Both went through normal routing: no identity-less read, and no task started.
+    expect(calls.filter((c) => c.identity === undefined)).toEqual([]);
+    expect(posted("/delegate")).toHaveLength(0);
+    expect(
+      spoken.every(([, text]) => text.includes("No task was started")),
+    ).toBe(true);
   });
 });

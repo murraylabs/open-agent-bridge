@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
@@ -25,6 +25,7 @@ import {
   voiceInstructions,
   voiceTarget,
 } from "./voice-router.js";
+import { formatOverview } from "./voice-queries.js";
 import { redact, VoiceCallTasks } from "./voice-tasks.js";
 
 export const voiceMessage = z.discriminatedUnion("type", [
@@ -180,6 +181,10 @@ export async function cloudVoice(options: CloudVoiceOptions) {
     config.workspace,
     shutdown.signal,
   );
+  const taskConfig = {
+    ...config,
+    gateway: { name: credentials.device.name, platform: platform() },
+  };
   const history = new VoiceHistory(credentials.device.id, (text) =>
     redact(text, config.workspace),
   );
@@ -329,7 +334,7 @@ export async function cloudVoice(options: CloudVoiceOptions) {
         conversation,
         client,
         catalog,
-        config,
+        config: taskConfig,
         connectionId: id,
         signal: abort.signal,
         say,
@@ -362,11 +367,26 @@ export async function cloudVoice(options: CloudVoiceOptions) {
         "x-session-id": randomUUID(),
       };
       // A slow local registry must not delay audio setup.
-      const sessions = await call.tasks
-        .sessions(
-          AbortSignal.any([call.abort.signal, AbortSignal.timeout(1500)]),
-        )
-        .catch(() => []);
+      const quick = AbortSignal.any([
+        call.abort.signal,
+        AbortSignal.timeout(1500),
+      ]);
+      const [sessions, everything] = await Promise.all([
+        call.tasks.sessions(quick).catch(() => []),
+        client.allSessions(quick).catch(() => undefined),
+      ]);
+      const overview = formatOverview(
+        {
+          ...taskConfig.gateway,
+          workspace: config.workspace,
+          providers: config.providers,
+          provider: config.provider,
+          modelId: config.modelId,
+        },
+        everything,
+        (text, max) => redact(text, config.workspace).slice(0, max),
+        conversation.data.linkedSessionIds.length,
+      );
       const prior = conversationId ? resumeContext(conversation) : undefined;
       const result = await fetch(
         "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",
@@ -385,7 +405,12 @@ export async function cloudVoice(options: CloudVoiceOptions) {
               audio: { output: { voice } },
               delegation: { type: "client" },
               instructions: [
-                voiceInstructions(catalog.models(), config.providers, sessions),
+                voiceInstructions(
+                  catalog.models(),
+                  config.providers,
+                  sessions,
+                  overview,
+                ),
                 prior?.instructions,
               ]
                 .filter(Boolean)
