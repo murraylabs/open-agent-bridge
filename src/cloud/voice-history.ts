@@ -264,9 +264,11 @@ export class Conversation {
       throw error;
     }
   }
-  setPending(pending: Pending | undefined) {
+  setPending(pending: Pending | undefined, workspace?: string) {
     if (this.deleted) throw new Error("Conversation was deleted");
     const before = this.data.pending;
+    const previousWorkspace = this.data.workspace;
+    if (workspace && !this.data.workspace) this.data.workspace = workspace;
     if (pending)
       this.data.pending = {
         ...pending,
@@ -278,6 +280,8 @@ export class Conversation {
     } catch (error) {
       if (before) this.data.pending = before;
       else delete this.data.pending;
+      if (previousWorkspace === undefined) delete this.data.workspace;
+      else this.data.workspace = previousWorkspace;
       throw error;
     }
   }
@@ -337,9 +341,17 @@ export class Conversation {
     }
   }
   dropTask(requestId: string, restore?: Pending) {
+    const before = { tasks: this.data.tasks, pending: this.data.pending };
     this.data.tasks = this.data.tasks.filter((t) => t.requestId !== requestId);
     if (restore && !this.data.pending) this.data.pending = restore;
-    this.save();
+    try {
+      this.save();
+    } catch (error) {
+      this.data.tasks = before.tasks;
+      if (before.pending === undefined) delete this.data.pending;
+      else this.data.pending = before.pending;
+      throw error;
+    }
   }
   finishTask(
     runId: string,

@@ -350,20 +350,16 @@ describe("voice task lifecycle", () => {
     expect(lost.messages.at(-1).message).toContain("not submitted again");
     expect(posted("/delegate")).toHaveLength(1);
   });
-  it("keeps accepting requests when history cannot be written", async () => {
+  it("keeps uncertain work blocked when its refusal cannot be saved", async () => {
     delegateReply = { status: 409, body: '{"error":"busy"}' };
     const { tasks, messages, conversation } = setup();
-    conversation.dropTask = (requestId: string) => {
-      // Like the real one: memory is updated, then the write fails.
-      conversation.data.tasks = conversation.data.tasks.filter(
-        (t) => t.requestId !== requestId,
-      );
+    conversation.dropTask = () => {
       throw new Error("disk full");
     };
     await tasks.delegation("item_1", "ping Gemini Hydrogen");
     await tasks.delegation("item_2", "ping Gemini Hydrogen");
-    expect(posted("/delegate")).toHaveLength(2);
-    expect(messages.at(-1).message).toContain("did not start the task: busy");
+    expect(posted("/delegate")).toHaveLength(1);
+    expect(messages.at(-1).message).toContain("unconfirmed");
   });
   it("answers gateway questions read-only, without a model, task or link", async () => {
     sessionList = [

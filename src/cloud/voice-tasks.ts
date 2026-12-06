@@ -155,6 +155,7 @@ const ONE_OFF_VERB =
   /\b(ask|have|tell|get|let|ping|use|using|send|delegate|route|one[- ]off|second opinion|review(?:ed)? (?:by|with))\b/i;
 
 interface Watched {
+  requestId?: string;
   runId: string;
   sessionId: string;
   delegationId?: string;
@@ -636,13 +637,15 @@ export class VoiceCallTasks {
       if (!lead && !/\bsession\b/i.test(route.message))
         try {
           // Pinned now, so a restart while the request waits keeps this workspace.
-          conversation.data.workspace ??= config.workspace;
-          conversation.setPending({
-            id: randomUUID(),
-            text: request,
-            ...(delegationId ? { delegationId } : {}),
-            at: Date.now(),
-          });
+          conversation.setPending(
+            {
+              id: randomUUID(),
+              text: request,
+              ...(delegationId ? { delegationId } : {}),
+              at: Date.now(),
+            },
+            config.workspace,
+          );
           saved = true;
           this.emitLead(
             "Your request is saved. Choose a lead model to run it.",
@@ -756,13 +759,18 @@ export class VoiceCallTasks {
           "Your earlier saved request was replaced by this one.",
           delegationId,
         );
-      void this.watch({ runId: run.id, sessionId: session.id, delegationId });
+      void this.watch({
+        runId: run.id,
+        sessionId: session.id,
+        delegationId,
+        requestId,
+      });
     } catch (error) {
       // Only a clear refusal means there is nothing to look for later.
       if (error instanceof AcpRejected && requestId)
         try {
           conversation.dropTask(requestId, taken);
-          if (taken) this.emitLead("Your saved request is kept.");
+          this.emitLead(taken ? "Your saved request is kept." : undefined);
         } catch {
           console.error("Could not update voice history.");
         }
@@ -825,7 +833,8 @@ export class VoiceCallTasks {
     }
     this.watched.set(task.runId, task);
     let previous = "",
-      failures = 0;
+      failures = 0,
+      linkWarning = false;
     const publish = (message: Record<string, unknown>) => {
       const next = JSON.stringify(message);
       if (next !== previous) this.deps.emit(message);
@@ -862,6 +871,30 @@ export class VoiceCallTasks {
         break;
       }
       if (signal.aborted) break;
+      if (task.requestId) {
+        const reference = this.deps.conversation.data.tasks.find(
+          (t) => t.requestId === task.requestId,
+        );
+        if (reference && !reference.runId) {
+          try {
+            this.deps.conversation.confirmTask(
+              task.requestId,
+              session.id,
+              run.id,
+              run.modelId ?? session.selectedModelId ?? session.modelId,
+            );
+            this.emitLead();
+          } catch {
+            // Never submit again. Keep the durable uncertain reference for recovery on resume.
+            if (!linkWarning)
+              this.notice(
+                "The task is on the gateway, but its session link could not be saved. Resume this conversation after storage is writable to recover it; it was not retried.",
+                task.delegationId,
+              );
+            linkWarning = true;
+          }
+        }
+      }
       const permission =
         run.state === "running" && session.activeRunId === run.id
           ? session.permission

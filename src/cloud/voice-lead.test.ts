@@ -1132,3 +1132,55 @@ describe("final review fixes", () => {
     }
   });
 });
+
+describe("lead history write recovery", () => {
+  it("recovers a transient confirm write failure in the same call without resubmission", async () => {
+    const env = setup();
+    const chat = env.conversation;
+    chat.setLead({
+      provider: "claude",
+      modelId: SONNET,
+      handover: "Previous work notes",
+    });
+    const save = chat.save.bind(chat);
+    let failed = false;
+    chat.save = () => {
+      if (chat.data.lead?.sessionId && !failed) {
+        failed = true;
+        throw new Error("temporary write failure");
+      }
+      save();
+    };
+    await env.tasks.delegation("write-first", "list the folder");
+    await until(() => chat.data.messages.some((m) => m.role === "task"));
+    expect(failed).toBe(true);
+    expect(delegates).toHaveLength(1);
+    expect(chat.data.tasks).toHaveLength(0);
+    expect(chat.data.lead?.handover).toBeUndefined();
+    const sessionId = chat.data.lead?.sessionId;
+    expect(sessionId).toBeTruthy();
+    expect(reload(chat.id).data.lead?.sessionId).toBe(sessionId);
+    await env.tasks.delegation("write-next", "now check the tests");
+    await until(() => delegates.length === 2);
+    expect(delegates[1].sessionId).toBe(sessionId);
+  });
+  it("rolls back pending workspace and dropped task references when storage fails", () => {
+    const env = setup(),
+      chat = env.conversation;
+    const pending = { id: "pending", text: "work", at: Date.now() };
+    chat.beginTask("request", undefined, { lead: true });
+    const save = chat.save.bind(chat);
+    chat.save = () => {
+      throw new Error("disk full");
+    };
+    expect(() => chat.setPending(pending, "/new-workspace")).toThrow();
+    expect(chat.data.workspace).toBeUndefined();
+    expect(chat.data.pending).toBeUndefined();
+    expect(() => chat.dropTask("request", pending)).toThrow();
+    expect(chat.data.tasks).toHaveLength(1);
+    expect(chat.data.pending).toBeUndefined();
+    chat.save = save;
+    chat.dropTask("request", pending);
+    expect(reload(chat.id).data.pending?.text).toBe("work");
+  });
+});
