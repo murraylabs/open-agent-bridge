@@ -9,8 +9,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { z } from "zod";
+import { ACP_PROVIDERS } from "../acp/types.js";
 import { voiceTarget, type VoiceTarget } from "./voice-router.js";
 
 // Gateway-local conversation history: transcript text and task references only.
@@ -46,6 +47,27 @@ const taskSchema = z.object({
   at: z.number(),
   sessionId: z.string().optional(),
   runId: z.string().optional(),
+  /** Work for the conversation's lead agent; its session becomes the lead session once confirmed. */
+  lead: z.boolean().optional(),
+});
+const leadRefSchema = z.object({
+  provider: z.enum(ACP_PROVIDERS),
+  modelId: z.string().max(256).optional(),
+  sessionId: z.string().regex(UUID).optional(),
+});
+/** The agent that owns this conversation's disk and context. Absent in older histories. */
+const leadSchema = leadRefSchema.extend({
+  /** Bounded notes for a lead prepared by a transfer whose session has not started. */
+  handover: z.string().max(8000).optional(),
+  /** The lead before an explicit transfer. Its session and history are preserved, never reused. */
+  previous: leadRefSchema.optional(),
+});
+/** A work request kept while no lead is chosen, or while the choice waits for a resume. */
+const pendingSchema = z.object({
+  id: z.string().max(64),
+  text: z.string().max(MAX_TEXT_BYTES + 100),
+  delegationId: z.string().max(512).optional(),
+  at: z.number(),
 });
 const conversationSchema = z.object({
   version: z.literal(1),
@@ -57,6 +79,11 @@ const conversationSchema = z.object({
   voice: z.enum(["cove", "juniper"]).optional(),
   target: voiceTarget.optional(),
   lastSessionId: z.string().optional(),
+  // A damaged lead must not make the whole conversation unreadable.
+  lead: leadSchema.optional().catch(undefined),
+  /** Pinned when the lead is first chosen; resumes and transfers keep using it. */
+  workspace: z.string().max(4096).optional().catch(undefined),
+  pending: pendingSchema.optional().catch(undefined),
   linkedSessionIds: z.array(z.string()),
   messages: z.array(messageSchema),
   tasks: z.array(taskSchema),
@@ -65,6 +92,8 @@ const conversationSchema = z.object({
 });
 export type HistoryMessage = z.infer<typeof messageSchema>;
 export type TaskRef = z.infer<typeof taskSchema>;
+export type Lead = z.infer<typeof leadSchema>;
+export type Pending = z.infer<typeof pendingSchema>;
 type Data = z.infer<typeof conversationSchema>;
 
 /** Keep the start of a text within a UTF-8 byte budget, on code-point boundaries. */
@@ -80,6 +109,23 @@ export function clipBytes(text: string, max: number) {
   }
   return kept + marker;
 }
+
+/** Home directory shortened and length bounded, for showing a pinned workspace. */
+export const shortPath = (path: string) =>
+  Array.from(
+    // Only at a path boundary: /home/dave2 is not inside /home/dave.
+    path === homedir() || path.startsWith(homedir() + sep)
+      ? `~${path.slice(homedir().length)}`
+      : path,
+  )
+    .slice(0, 300)
+    .join("");
+/** The lead as shown in the browser: never the handover notes. */
+export const publicLead = (lead: Lead) => ({
+  provider: lead.provider,
+  ...(lead.modelId ? { modelId: lead.modelId.slice(0, 256) } : {}),
+  ...(lead.sessionId ? { sessionId: lead.sessionId.slice(0, 128) } : {}),
+});
 
 export const excerpt = (m: HistoryMessage, max = 100) =>
   `- ${m.role}: ${Array.from(m.text.replace(/\s+/g, " ")).slice(0, max).join("")}`;
@@ -155,34 +201,144 @@ export class Conversation {
     if (target && Object.keys(target).length) this.data.target = target;
     else delete this.data.target;
   }
-  /** Recorded before submission, so an unconfirmed task can be found later. */
-  beginTask(requestId: string, sessionId?: string) {
+  /**
+   * Recorded before submission, so an unconfirmed task can be found later. A lead claim,
+   * the pinned workspace and the removal of a pending request are saved in the same write,
+   * and all of it is undone if that write fails.
+   */
+  beginTask(
+    requestId: string,
+    sessionId?: string,
+    options: {
+      lead?: boolean;
+      claim?: Lead;
+      workspace?: string;
+      clearPending?: boolean;
+    } = {},
+  ) {
     // Never start new work in a conversation that no longer exists.
     if (this.deleted) throw new Error("Conversation was deleted");
-    const before = this.data.tasks;
-    this.data.tasks = [
-      ...before,
-      { requestId, at: Date.now(), ...(sessionId ? { sessionId } : {}) },
+    const { data } = this;
+    const before = {
+      tasks: data.tasks,
+      lead: data.lead,
+      workspace: data.workspace,
+      pending: data.pending,
+    };
+    data.tasks = [
+      ...before.tasks,
+      {
+        requestId,
+        at: Date.now(),
+        ...(sessionId ? { sessionId } : {}),
+        ...(options.lead ? { lead: true } : {}),
+      },
     ].slice(-MAX_OPEN_TASKS);
+    if (options.claim) data.lead = options.claim;
+    if (options.workspace && !data.workspace)
+      data.workspace = options.workspace;
+    if (options.clearPending) delete data.pending;
     try {
       this.save();
     } catch (error) {
-      this.data.tasks = before;
+      Object.assign(data, before);
+      for (const key of ["lead", "workspace", "pending"] as const)
+        if (before[key] === undefined) delete data[key];
       throw error;
     }
   }
-  confirmTask(requestId: string, sessionId: string, runId: string) {
-    const task = this.data.tasks.find((t) => t.requestId === requestId);
+  /** Choose or replace the lead (and pin the workspace once). Unchanged if the save fails. */
+  setLead(lead: Lead, workspace?: string) {
+    if (this.deleted) throw new Error("Conversation was deleted");
+    const { data } = this;
+    const before = { lead: data.lead, workspace: data.workspace };
+    data.lead = lead;
+    if (workspace && !data.workspace) data.workspace = workspace;
+    try {
+      this.save();
+    } catch (error) {
+      data.lead = before.lead;
+      data.workspace = before.workspace;
+      if (!before.lead) delete data.lead;
+      if (!before.workspace) delete data.workspace;
+      throw error;
+    }
+  }
+  setPending(pending: Pending | undefined) {
+    if (this.deleted) throw new Error("Conversation was deleted");
+    const before = this.data.pending;
+    if (pending)
+      this.data.pending = {
+        ...pending,
+        text: clipBytes(pending.text, MAX_TEXT_BYTES),
+      };
+    else delete this.data.pending;
+    try {
+      this.save();
+    } catch (error) {
+      if (before) this.data.pending = before;
+      else delete this.data.pending;
+      throw error;
+    }
+  }
+  confirmTask(
+    requestId: string,
+    sessionId: string,
+    runId: string,
+    modelId?: string,
+  ) {
+    const { data } = this;
+    const before = {
+      task: data.tasks.find((t) => t.requestId === requestId),
+      taskCopy: undefined as TaskRef | undefined,
+      lead: data.lead && { ...data.lead },
+      linked: data.linkedSessionIds,
+      last: data.lastSessionId,
+    };
+    before.taskCopy = before.task && { ...before.task };
+    const task = before.task;
     if (task) Object.assign(task, { sessionId, runId });
-    this.data.linkedSessionIds = [
-      ...this.data.linkedSessionIds.filter((id) => id !== sessionId),
+    const { lead } = data;
+    // Only a lead request opens or resumes the lead session; a one-off never does.
+    if (
+      task?.lead &&
+      lead &&
+      (!lead.sessionId || lead.sessionId === sessionId)
+    ) {
+      lead.sessionId = sessionId;
+      delete lead.handover;
+      if (modelId && !lead.modelId) lead.modelId = modelId.slice(0, 256);
+    }
+    data.linkedSessionIds = [
+      ...data.linkedSessionIds.filter((id) => id !== sessionId),
       sessionId,
     ].slice(-MAX_LINKED);
-    this.data.lastSessionId = sessionId;
-    this.save();
+    data.lastSessionId = sessionId;
+    try {
+      this.save();
+    } catch (error) {
+      // The write failed: keep the unconfirmed reference and any handover, so recovery can
+      // still find the run and nothing claims a session that was never recorded.
+      if (task && before.taskCopy) {
+        delete task.sessionId;
+        delete task.runId;
+        Object.assign(task, before.taskCopy);
+      }
+      if (lead && before.lead) {
+        for (const key of ["sessionId", "handover", "modelId"] as const) {
+          if (before.lead[key] === undefined) delete lead[key];
+          else lead[key] = before.lead[key];
+        }
+      }
+      data.linkedSessionIds = before.linked;
+      if (before.last === undefined) delete data.lastSessionId;
+      else data.lastSessionId = before.last;
+      throw error;
+    }
   }
-  dropTask(requestId: string) {
+  dropTask(requestId: string, restore?: Pending) {
     this.data.tasks = this.data.tasks.filter((t) => t.requestId !== requestId);
+    if (restore && !this.data.pending) this.data.pending = restore;
     this.save();
   }
   finishTask(
@@ -203,6 +359,11 @@ export class Conversation {
       title: this.data.title,
       ...(this.data.voice ? { voice: this.data.voice } : {}),
       ...(this.data.target ? { target: this.data.target } : {}),
+      ...(this.data.lead ? { lead: publicLead(this.data.lead) } : {}),
+      ...(this.data.workspace
+        ? { workspace: shortPath(this.data.workspace) }
+        : {}),
+      pending: Boolean(this.data.pending),
       omittedMessages: this.data.omittedMessages,
       messages,
     };

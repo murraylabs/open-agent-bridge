@@ -26,6 +26,8 @@ import {
   voiceTarget,
 } from "./voice-router.js";
 import { formatOverview } from "./voice-queries.js";
+import { leadState, leadSummary } from "./voice-lead.js";
+import { LeadWire } from "./voice-wire.js";
 import { redact, VoiceCallTasks } from "./voice-tasks.js";
 
 export const voiceMessage = z.discriminatedUnion("type", [
@@ -62,6 +64,20 @@ export const voiceMessage = z.discriminatedUnion("type", [
       limit: z.number().int().min(1).max(30).optional(),
     })
     .strict(),
+  z
+    .object({ type: z.literal("catalog.get"), connectionId: z.string().uuid() })
+    .strict(),
+  ...(["lead.select", "lead.transfer"] as const).map((type) =>
+    z
+      .object({
+        type: z.literal(type),
+        connectionId: z.string().uuid(),
+        conversationId: z.string().uuid(),
+        provider: z.enum(ACP_PROVIDERS),
+        modelId: z.string().min(1).max(256),
+      })
+      .strict(),
+  ),
   voiceTarget.extend({
     type: z.literal("task.target"),
     connectionId: z.string().uuid(),
@@ -162,7 +178,10 @@ export function voiceTaskOptions(options: CloudVoiceOptions) {
     modelId: options.model,
   };
 }
-export async function cloudVoice(options: CloudVoiceOptions, handleSignals = true) {
+export async function cloudVoice(
+  options: CloudVoiceOptions,
+  handleSignals = true,
+) {
   const config = voiceTaskOptions(options);
   const credentials = await readCredentials();
   if (!credentials) throw new Error("Run oab cloud login first.");
@@ -268,6 +287,8 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
     }
     // An omitted target keeps the saved choice; an explicit empty one clears it.
     if (conversationId) target ??= conversation.data.target;
+    // Pinned for the life of the chat, so a restart or a changed --workspace cannot move it.
+    conversation.data.workspace ??= config.workspace;
     const recorder = new TranscriptRecorder(conversation, (caption) => {
       if (active?.id !== id || active.recorder !== recorder) return;
       const { role, turn, text, final } = caption;
@@ -366,6 +387,13 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
         "thread-id": randomUUID(),
         "x-session-id": randomUUID(),
       };
+      // The Deck choice becomes the lead now, before the voice model is told about it. Only
+      // an absent lead is ever set; a rejected choice leaves the chat to ask at first work.
+      const unused = await wire.offerTarget(
+        conversation,
+        target,
+        call.abort.signal,
+      );
       // A slow local registry must not delay audio setup.
       const quick = AbortSignal.any([
         call.abort.signal,
@@ -378,7 +406,7 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
       const overview = formatOverview(
         {
           ...taskConfig.gateway,
-          workspace: config.workspace,
+          workspace: conversation.data.workspace ?? config.workspace,
           providers: config.providers,
           provider: config.provider,
           modelId: config.modelId,
@@ -410,6 +438,7 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
                   config.providers,
                   sessions,
                   overview,
+                  leadSummary(conversation),
                 ),
                 prior?.instructions,
               ]
@@ -504,6 +533,8 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
       console.log("Subscription voice connected (maximum 10 minutes).");
       void call.tasks.publishCatalog();
       void call.tasks.attach();
+      if (unused)
+        send({ ...leadState(conversation, unused), connectionId: id });
       void catalog.ensureAll(() => void call.tasks.publishCatalog());
     } catch (error) {
       if (active === call) {
@@ -559,6 +590,17 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
       });
     }
   };
+  const wire = new LeadWire({
+    history,
+    catalog,
+    client,
+    workspace: config.workspace,
+    signal: shutdown.signal,
+    active: () => active,
+    closing: () => closing?.done,
+    send: (m) => send(m),
+    clean: (text, max) => redact(text, config.workspace).slice(0, max),
+  });
   let attempts = 0;
   const connect = () => {
     relay = new WebSocket(url, {
@@ -596,6 +638,10 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
             m.target,
             m.conversationId,
           );
+        else if (m.type === "catalog.get")
+          void wire.sendCatalog(m.connectionId);
+        else if (m.type === "lead.select" || m.type === "lead.transfer")
+          void wire.changeLead(m);
         else if (
           m.type === "history.list" ||
           m.type === "history.get" ||
@@ -611,7 +657,7 @@ export async function cloudVoice(options: CloudVoiceOptions, handleSignals = tru
             active.conversationTarget(target);
           } else if (m.type === "task.cancel")
             void active.tasks.cancel(m.sessionId);
-          else
+          else if (m.type === "task.permission")
             void active.tasks.permission(m.sessionId, m.permissionId, m.allow);
         }
       } catch {

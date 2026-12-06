@@ -249,6 +249,27 @@ and cancellation require clicks in Agent Deck. The voice assistant starts each c
 overview (gateway name, platform, workspace folder name, enabled agents, session counts and
 the newest sessions); it cannot see your screen or earlier ChatGPT conversations.
 
+#### Lead agent
+
+Each conversation has one persistent lead agent (provider, model and session) that owns
+the disk and project context; the voice model is only the interface. The first work
+request picks the lead from a named model, the `--provider/--model` default or the Deck
+selection. If none applies, the request is saved and you are asked once; answering with
+only a model ("Use Hydrogen on Antigravity") selects it and runs the saved request. All
+ordinary follow-ups reuse the same agent session, across calls and restarts. An explicit
+one-off ("ask Sonnet to review this") uses another agent without replacing the lead.
+A selected lead's session starts with the next request; a lead that is missing, busy or
+cannot be resumed is reported, never replaced or retried silently.
+
+The workspace is pinned when the conversation starts, so resumes
+and transfers keep it even if `--workspace` changes. Changing the lead is explicit only
+(`{"lead":"transfer",...}`, "transfer to Sonnet on Claude", or the Deck) and is refused
+while the lead is running, waiting for approval or unconfirmed. A transfer keeps the old
+session and history, and the new lead's first session opens with a bounded handover of
+conversation notes (no cancellation). If a lead is chosen with no live call, the saved
+request waits until you resume the conversation, then runs once. Older histories without
+a lead keep working and never adopt unrelated sessions.
+
 Spoken requests start agent tasks, and speech can be misheard. Agents still ask for
 permission according to their own settings; permissions are answered only by clicking
 in Agent Deck, never by voice. The local dashboard shows these tasks but cannot answer

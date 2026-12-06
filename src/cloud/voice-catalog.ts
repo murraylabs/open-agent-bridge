@@ -24,6 +24,25 @@ export class VoiceCatalog {
         .map((m) => ({ provider, modelId: m.modelId, name: m.name })),
     );
   }
+  /**
+   * Whether each provider's model list negotiation is running, worked or failed. This says
+   * nothing about whether the provider's model would answer a request.
+   */
+  status(): { provider: AcpProvider; state: "checking" | "available" | "unavailable" }[] {
+    return this.providers.map((provider) => {
+      const entry = this.cache.get(provider);
+      const state = entry?.list
+        ? "available"
+        : entry && !this.pending.has(provider)
+          ? "unavailable"
+          : "checking";
+      return { provider, state };
+    });
+  }
+  /** Start discovery for every provider without waiting for it. */
+  refresh() {
+    void this.ensureAll();
+  }
   ensure(provider: AcpProvider) {
     if ((this.cache.get(provider)?.expires ?? 0) > Date.now())
       return Promise.resolve();

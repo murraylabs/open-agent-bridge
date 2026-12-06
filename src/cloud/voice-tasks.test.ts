@@ -353,7 +353,11 @@ describe("voice task lifecycle", () => {
   it("keeps accepting requests when history cannot be written", async () => {
     delegateReply = { status: 409, body: '{"error":"busy"}' };
     const { tasks, messages, conversation } = setup();
-    conversation.dropTask = () => {
+    conversation.dropTask = (requestId: string) => {
+      // Like the real one: memory is updated, then the write fails.
+      conversation.data.tasks = conversation.data.tasks.filter(
+        (t) => t.requestId !== requestId,
+      );
       throw new Error("disk full");
     };
     await tasks.delegation("item_1", "ping Gemini Hydrogen");

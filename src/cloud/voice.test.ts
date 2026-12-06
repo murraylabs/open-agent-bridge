@@ -91,4 +91,15 @@ describe("cloud voice", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+  it("accepts catalog and lead controls and rejects extra fields", () => {
+    const connectionId = "11111111-1111-4111-8111-111111111111";
+    const conversationId = "22222222-2222-4222-8222-222222222222";
+    expect(voiceMessage.safeParse({ type: "catalog.get", connectionId }).success).toBe(true);
+    for (const type of ["lead.select", "lead.transfer"]) {
+      const m = { type, connectionId, conversationId, provider: "claude", modelId: "m" };
+      expect(voiceMessage.safeParse(m).success).toBe(true);
+      expect(voiceMessage.safeParse({ ...m, cwd: "/" }).success).toBe(false);
+      expect(voiceMessage.safeParse({ ...m, provider: "nope" }).success).toBe(false);
+    }
+  });
 });
