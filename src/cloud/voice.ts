@@ -47,6 +47,13 @@ export const voiceMessage = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({
+      type: z.literal("history.delete"),
+      connectionId: z.string().uuid(),
+      conversationId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("history.get"),
       connectionId: z.string().uuid(),
       conversationId: z.string().uuid(),
@@ -201,6 +208,7 @@ export async function cloudVoice(options: CloudVoiceOptions) {
         recorder: TranscriptRecorder;
         finish: () => void;
         finished: Promise<void>;
+        conversationId: string;
         conversationTarget: (target: z.infer<typeof voiceTarget>) => void;
       }
     | undefined;
@@ -307,6 +315,7 @@ export async function cloudVoice(options: CloudVoiceOptions) {
       recorder,
       finish,
       finished,
+      conversationId: conversation.id,
       conversationTarget: (next: z.infer<typeof voiceTarget>) => {
         conversation.setOptions(voice, next);
         target = next;
@@ -486,7 +495,7 @@ export async function cloudVoice(options: CloudVoiceOptions) {
   const browse = async (
     m: Extract<
       z.infer<typeof voiceMessage>,
-      { type: "history.list" | "history.get" }
+      { type: "history.list" | "history.get" | "history.delete" }
     >,
   ) => {
     await closing?.done;
@@ -494,6 +503,23 @@ export async function cloudVoice(options: CloudVoiceOptions) {
       send({ ...message, connectionId: m.connectionId });
     try {
       if (m.type === "history.list") return reply(history.list(m.cursor));
+      if (m.type === "history.delete") {
+        if (active?.conversationId === m.conversationId)
+          return reply({
+            type: "history.error",
+            message: "End the call before deleting its conversation.",
+          });
+        if (!history.delete(m.conversationId))
+          return reply({
+            type: "history.error",
+            message: "That conversation is no longer on this gateway.",
+          });
+        console.log("Voice conversation deleted.");
+        return reply({
+          type: "history.deleted",
+          conversationId: m.conversationId,
+        });
+      }
       const conversation = history.load(m.conversationId);
       if (conversation) reply(conversation.page(m.before, m.limit));
       else
@@ -545,7 +571,11 @@ export async function cloudVoice(options: CloudVoiceOptions) {
             m.target,
             m.conversationId,
           );
-        else if (m.type === "history.list" || m.type === "history.get")
+        else if (
+          m.type === "history.list" ||
+          m.type === "history.get" ||
+          m.type === "history.delete"
+        )
           void browse(m);
         else if (active?.id === m.connectionId) {
           if (m.type === "end") end();

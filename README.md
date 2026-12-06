@@ -230,7 +230,9 @@ Transcripts and task outcomes are saved on this computer in
 `~/.open-agent-bridge/voice-conversations/<device>/` as private (0600) files. Audio and
 credentials are never saved. Resuming sends recent turns and a short excerpt of older ones
 to a new voice session; long histories are not recalled in full. Each conversation sees only
-its own tasks. Only the newest 50
+its own tasks. Delete a saved conversation
+from the Conversations list in Agent Deck (not while its call is open); this removes only
+the local transcript file, never agent sessions or tasks. Only the newest 50
 conversations are kept; starting more deletes the oldest. To erase history, stop
 `oab cloud voice` first (it caches open conversations and could write them again), then
 delete the folder.

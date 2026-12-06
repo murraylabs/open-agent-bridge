@@ -194,4 +194,31 @@ describe("voice history", () => {
     expect(history.load(last)).toBeDefined();
     expect(history.list(40).items).toHaveLength(10);
   });
+  it("deletes one conversation and stops late writers bringing it back", () => {
+    const history = store();
+    const keep = history.create();
+    keep.add({ role: "user", text: "keep me" });
+    const doomed = history.create();
+    doomed.add({ role: "user", text: "delete me" });
+    const recorder = new TranscriptRecorder(doomed);
+    recorder.handle(delta("input", "i1", "half a sentence"));
+    expect(history.delete(doomed.id)).toBe(true);
+    expect(readdirSync(join(root, "device-a"))).toEqual([`${keep.id}.json`]);
+    // Late writers: the closing recorder and a task watcher.
+    recorder.close();
+    doomed.add({ role: "assistant", text: "too late" });
+    doomed.finishTask("run", { state: "completed", text: "late" });
+    expect(() => doomed.beginTask("voice:new")).toThrow("deleted");
+    expect(readdirSync(join(root, "device-a"))).toEqual([`${keep.id}.json`]);
+    expect(history.load(doomed.id)).toBeUndefined();
+    expect(history.list().items.map((i) => i.id)).toEqual([keep.id]);
+    expect(history.delete(doomed.id)).toBe(false);
+    expect(history.delete("../../x")).toBe(false);
+    // Another device's conversation of the same id is out of reach.
+    const other = store("device-b").create();
+    other.add({ role: "user", text: "someone else" });
+    expect(history.delete(other.id)).toBe(false);
+    expect(store("device-b").load(other.id)).toBeDefined();
+    expect(texts(store().load(keep.id)!)).toEqual(["user: keep me"]);
+  });
 });

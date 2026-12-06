@@ -93,6 +93,8 @@ export class Conversation {
   get id() {
     return this.data.id;
   }
+  /** Set when deleted: late writers (closing recorder, task watchers) must not recreate the file. */
+  deleted = false;
   private last = 0;
   /** Strictly increasing, so it orders messages and works as a paging cursor. */
   stamp() {
@@ -104,6 +106,7 @@ export class Conversation {
     return this.last;
   }
   save() {
+    if (this.deleted) return;
     this.data.updatedAt = Date.now();
     this.trim();
     this.persist(this.data);
@@ -154,6 +157,8 @@ export class Conversation {
   }
   /** Recorded before submission, so an unconfirmed task can be found later. */
   beginTask(requestId: string, sessionId?: string) {
+    // Never start new work in a conversation that no longer exists.
+    if (this.deleted) throw new Error("Conversation was deleted");
     const before = this.data.tasks;
     this.data.tasks = [
       ...before,
@@ -322,6 +327,27 @@ export class VoiceHistory {
       .flatMap((n) => this.read(n.slice(0, -5)) ?? [])
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
+  /**
+   * Remove one saved conversation. Agent sessions and tasks are left alone. The open
+   * object is marked so late writers cannot bring the file back.
+   */
+  delete(id: string) {
+    const conversation = this.load(id);
+    if (!conversation) return false;
+    conversation.deleted = true;
+    this.open.delete(id);
+    try {
+      unlinkSync(this.file(id));
+    } catch (error) {
+      // Not written yet (never saved) is fine; anything else must not look like success.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        conversation.deleted = false;
+        this.open.set(id, conversation);
+        throw error;
+      }
+    }
+    return true;
+  }
   /** Keep the newest conversations; empty ones go first. */
   prune(keep: string) {
     const all = this.all().filter((c) => c.id !== keep);
@@ -330,6 +356,8 @@ export class VoiceHistory {
       ...all.filter((c) => !c.messages.length),
     ];
     for (const old of ranked.slice(MAX_CONVERSATIONS - 1)) {
+      const cached = this.open.get(old.id);
+      if (cached) cached.deleted = true;
       this.open.delete(old.id);
       try {
         unlinkSync(this.file(old.id));

@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -196,6 +202,45 @@ describe("conversation lifecycle through the connector", () => {
     finish(await call(first.started.conversationId, {}));
     expect(saved()).toBeUndefined();
 
+    // Deletion works without a call, refuses the open conversation and spares others.
+    const files = () =>
+      readdirSync(
+        join(home, ".open-agent-bridge/voice-conversations/device-a"),
+      ).filter((n) => n.endsWith(".json"));
+    const open = await call();
+    const remove = async (conversationId: string) => {
+      const connectionId = crypto.randomUUID();
+      say({ type: "history.delete", connectionId, conversationId });
+      return until(() =>
+        relay.sent.find(
+          (m: any) =>
+            m.connectionId === connectionId && m.type.startsWith("history."),
+        ),
+      );
+    };
+    const before = files().length;
+    expect(await remove(open.started.conversationId)).toMatchObject({
+      type: "history.error",
+      message: expect.stringContaining("End the call"),
+    });
+    expect(files()).toHaveLength(before);
+    expect(await remove(crypto.randomUUID())).toMatchObject({
+      type: "history.error",
+    });
+    finish(open);
+    expect(await remove(first.started.conversationId)).toMatchObject({
+      type: "history.deleted",
+      conversationId: first.started.conversationId,
+    });
+    expect(files()).toHaveLength(before - 1);
+    const gone = crypto.randomUUID();
+    say({
+      type: "history.get",
+      connectionId: gone,
+      conversationId: first.started.conversationId,
+    });
+    expect(await reply("history.error", gone)).toBeDefined();
+
     const missing = crypto.randomUUID();
     say({
       type: "start",
@@ -204,6 +249,6 @@ describe("conversation lifecycle through the connector", () => {
       conversationId: crypto.randomUUID(),
     });
     await reply("history.error", missing);
-    expect(sessions).toHaveLength(6);
+    expect(sessions).toHaveLength(7);
   });
 });
