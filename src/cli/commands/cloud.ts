@@ -26,7 +26,7 @@ export function registerCloudCommand(program: Command) {
   cloud
     .command("voice")
     .description(
-      "Enable subscription voice in Agent Deck using your local Codex login",
+      "Enable Agent Deck voice: GPT Live (local Codex login) or optional local speech servers",
     )
     .option(
       "--codex-auth <file>",

@@ -196,8 +196,12 @@ export class Conversation {
         .join("");
     this.save();
   }
-  setOptions(voice: "cove" | "juniper", target: VoiceTarget | undefined) {
-    this.data.voice = voice;
+  /** `voice` is the GPT Live voice; other engines leave the saved one alone. */
+  setOptions(
+    voice: "cove" | "juniper" | undefined,
+    target: VoiceTarget | undefined,
+  ) {
+    if (voice) this.data.voice = voice;
     if (target && Object.keys(target).length) this.data.target = target;
     else delete this.data.target;
   }

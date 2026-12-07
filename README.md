@@ -221,11 +221,84 @@ or use `oab cloud voice` alongside a running registry, to enable voice conversat
 Agent Deck gateway card. The connector reads your current local Codex ChatGPT login
 from `~/.codex/auth.json`, or the file given with `--codex-auth <file>`. It does not
 copy or refresh that login, send it to Agent Deck, or fall back to an API key.
-If the login expires, sign in with Codex again and restart the connector.
+Only GPT Live needs the login; without it the connector still starts for local voice and
+history. If the login expires, sign in with Codex again.
 
 This uses the subscription `gpt-live-1.1-codex` route with Cove or Juniper; it is
 distinct from the public GPT-Live API and its availability/contract can change. Your
 ChatGPT subscription limits apply. ChatGPT history is not available.
+
+#### Local voice
+
+Agent Deck can optionally use speech servers running on this computer instead of GPT Live. No
+Codex login is needed. Nothing is installed by this package: install and start the
+servers yourself, for example [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server)
+for listening and [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) for speaking.
+Run them yourself:
+
+```bash
+whisper-server -m /path/to/ggml-base.en.bin --host 127.0.0.1 --port 8178
+pocket-tts serve --host 127.0.0.1 --port 8179
+```
+
+Then create `~/.open-agent-bridge/local-voice.json` (read on each use, no restart needed):
+
+```json
+{
+  "transcription": { "provider": "whisper.cpp", "url": "http://127.0.0.1:8178" },
+  "synthesis": { "provider": "pocket-tts", "url": "http://127.0.0.1:8179" }
+}
+```
+
+To have the gateway start them, so that `oab start` is enough after a reboot, add
+`launch` to either entry:
+
+```json
+{
+  "transcription": {
+    "provider": "whisper.cpp",
+    "url": "http://127.0.0.1:8178",
+    "launch": {
+      "command": "/absolute/path/to/whisper-server",
+      "args": ["-m", "/absolute/path/to/ggml-base.en.bin", "--host", "127.0.0.1", "--port", "8178"]
+    }
+  },
+  "synthesis": {
+    "provider": "pocket-tts",
+    "url": "http://127.0.0.1:8179",
+    "launch": {
+      "command": "/absolute/path/to/pocket-tts",
+      "args": ["serve", "--host", "127.0.0.1", "--port", "8179"]
+    }
+  }
+}
+```
+
+`command` is an absolute path to an executable (no shell, `~` or variable expansion; not a
+Windows `.cmd` or `.bat` file), and each argument is a separate string. Make the host and
+port match `url`. A server is started only when local voice is first checked or used and
+nothing is listening at its address; it reports "starting" until healthy, and after two
+minutes that it is not ready (it is left running, not restarted). Changed launch settings
+stop the old process first and start the new one on a following check. Its output is
+discarded, so run the command yourself to diagnose it. After a failure or exit it is not
+tried again for 30 seconds, and only on the next check. Stopping the gateway stops the
+servers it started, never ones that were already running. Nothing is installed or
+downloaded by the gateway itself.
+
+URLs must be plain loopback `http://` origins. `synthesis.voices` optionally replaces the
+offered voices with `[{"id":"alba","name":"Alba"}]` entries; ids must be Pocket TTS
+built-in voice names. Pick voices that match the server's `--language`. The first use of a
+voice may download it, so try each once with `pocket-tts` before relying on it.
+
+You speak one request at a time (up to 30 seconds) and wait while it is answered. There is
+no narrating model: your transcribed words go to the same routing and lead agent as GPT
+Live, and status and agent replies are read aloud, shortened when long. **Stop speaking**
+stops audio only, never a task. Switching engines keeps the conversation, lead and tasks.
+Audio passes through the Deck relay to this computer and is never saved here; transcripts
+are saved as usual. Local calls have no ten-minute limit.
+
+Other speech servers can be supported by adding an adapter to the registry in
+`src/cloud/local-voice-providers.ts`.
 
 #### Voice tasks
 
@@ -292,7 +365,7 @@ conversations are kept; starting more deletes the oldest. To erase history, stop
 delete the folder.
 
 Keep this foreground command running while talking. Ctrl+C stops voice access.
-The browser sends audio directly to OpenAI; Deck relays signaling and captions.
-Calls end after ten minutes, browser disconnection, or loss of its heartbeat for
+With GPT Live the browser sends audio directly to OpenAI; Deck relays signaling and captions.
+GPT Live calls end after ten minutes; every call ends on browser disconnection, or loss of its heartbeat for
 45 seconds. Reconnection never resumes a call automatically. This command is not
 included in the published 0.2.3 package yet.

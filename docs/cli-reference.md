@@ -30,6 +30,6 @@ oab start --port 4999 --workspace /absolute/path/to/project
 
 A registry already listening on the port is reused and never stopped by this command.
 Ctrl+C stops the services this command started. An unpaired gateway runs locally and
-prints pairing instructions. Invalid voice credentials cause startup to fail and clean
-up a newly started registry. Stop any separately running `cloud voice` before switching.
+prints pairing instructions. A missing or expired Codex login only makes GPT Live
+unavailable; [local voice](../README.md#local-voice-optional) and history still work. Stop any separately running `cloud voice` before switching.
 Registry data remains under `~/.open-agent-bridge`; `--workspace` does not relocate it.

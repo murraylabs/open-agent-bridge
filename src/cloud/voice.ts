@@ -12,6 +12,7 @@ import {
   validateLoopbackRegistryUrl,
 } from "./acp-client.js";
 import {
+  clipBytes,
   type Conversation,
   resumeContext,
   TranscriptRecorder,
@@ -29,6 +30,12 @@ import { formatOverview } from "./voice-queries.js";
 import { leadState, leadSummary } from "./voice-lead.js";
 import { LeadWire } from "./voice-wire.js";
 import { redact, VoiceCallTasks } from "./voice-tasks.js";
+import { LocalSpeech } from "./local-voice.js";
+import {
+  loadLocalVoice,
+  localVoiceProblem,
+} from "./local-voice-providers.js";
+import { LocalServers } from "./local-voice-servers.js";
 
 export const voiceMessage = z.discriminatedUnion("type", [
   z
@@ -39,6 +46,37 @@ export const voiceMessage = z.discriminatedUnion("type", [
       voice: z.enum(["cove", "juniper"]).optional(),
       target: voiceTarget.optional(),
       conversationId: z.string().uuid().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("voice.engines"),
+      connectionId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("local.start"),
+      connectionId: z.string().uuid(),
+      voice: z.string().min(1).max(64),
+      target: voiceTarget.optional(),
+      conversationId: z.string().uuid().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("local.input"),
+      connectionId: z.string().uuid(),
+      turn: z.string().uuid(),
+      seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      pcm: z.string().max(12_800),
+      last: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("local.interrupt"),
+      connectionId: z.string().uuid(),
     })
     .strict(),
   z
@@ -186,7 +224,12 @@ export async function cloudVoice(
   const credentials = await readCredentials();
   if (!credentials) throw new Error("Run oab cloud login first.");
   const authFile = options.codexAuth ?? join(homedir(), ".codex", "auth.json");
-  await readVoiceAuth(authFile);
+  // Only GPT Live calls need this login; local voice and history work without it.
+  await readVoiceAuth(authFile).catch(() =>
+    console.log(
+      "GPT Live is unavailable until you sign in with Codex. Local voice and history still work.",
+    ),
+  );
   const url = new URL("/api/device/voice", credentials.serviceUrl);
   url.protocol = "wss:";
   const client = createAcpClient(
@@ -194,6 +237,8 @@ export async function cloudVoice(
     `cloud-voice:${credentials.device.id}`,
   );
   const shutdown = new AbortController();
+  // Started on the first engine check or local call, never at launch.
+  const speechServers = new LocalServers();
   const catalog = new VoiceCatalog(
     client,
     config.providers,
@@ -224,6 +269,7 @@ export async function cloudVoice(
         id: string;
         abort: AbortController;
         socket?: WebSocket;
+        local?: LocalSpeech;
         lastPing: number;
         started: number;
         timer: ReturnType<typeof setInterval>;
@@ -248,6 +294,7 @@ export async function cloudVoice(
     active = undefined;
     clearInterval(call.timer);
     call.abort.abort();
+    call.local?.close();
     closing = { done: call.finished, finish: call.finish };
     if (call.socket?.readyState === WebSocket.OPEN) {
       call.socket.send(JSON.stringify({ type: "session.close" }));
@@ -261,10 +308,11 @@ export async function cloudVoice(
     }
     send({ type: "ended", connectionId: call.id });
   };
-  const start = async (
+  /** Claim the single call slot, whichever the engine, and load its conversation. */
+  const open = (
     id: string,
-    sdp: string,
-    voice: "cove" | "juniper" = "cove",
+    engine: "gpt-live" | "local",
+    voice: "cove" | "juniper" | undefined,
     target?: z.infer<typeof voiceTarget>,
     conversationId?: string,
   ) => {
@@ -320,6 +368,14 @@ export async function cloudVoice(
     const previous = closing?.done;
     const abort = new AbortController();
     const say = (delegationId: string | undefined, text: string) => {
+      if (engine === "local") {
+        if (active !== call) return;
+        // The caption is what was meant to be said; the speech drops IDs and markup.
+        const caption = clipBytes(text.slice(0, 4000), 11_000);
+        record("assistant", caption);
+        call.local?.say(text);
+        return;
+      }
       const socket = call.socket;
       if (active !== call || socket?.readyState !== WebSocket.OPEN) return;
       for (const chunk of chunkContextAppend(text))
@@ -334,10 +390,22 @@ export async function cloudVoice(
           }),
         );
     };
+    const record = (role: "user" | "assistant", transcript: string) => {
+      try {
+        recorder.handle({
+          type: "turn.done",
+          turn: { id: randomUUID(), role, transcript },
+        });
+      } catch {
+        console.error("Could not save the voice transcript.");
+      }
+    };
     const call = {
       id,
       abort,
       say,
+      record,
+      local: undefined as LocalSpeech | undefined,
       recorder,
       finish,
       finished,
@@ -359,6 +427,7 @@ export async function cloudVoice(
         connectionId: id,
         signal: abort.signal,
         say,
+        plain: engine === "local",
         emit: (message) => {
           if (active === call) send({ ...message, connectionId: id });
         },
@@ -368,7 +437,7 @@ export async function cloudVoice(
       timer: setInterval(() => {
         if (
           performance.now() - call.lastPing > 45000 ||
-          performance.now() - call.started > 600000
+          (engine === "gpt-live" && performance.now() - call.started > 600000)
         )
           end();
       }, 5000),
@@ -376,6 +445,19 @@ export async function cloudVoice(
     };
     active = call;
     call.tasks.setTarget(target);
+    // Read through: a Deck choice may change it while the engine is still connecting.
+    return { call, conversation, previous, target: () => target };
+  };
+  const start = async (
+    id: string,
+    sdp: string,
+    voice: "cove" | "juniper" = "cove",
+    requested?: z.infer<typeof voiceTarget>,
+    conversationId?: string,
+  ) => {
+    const opened = open(id, "gpt-live", voice, requested, conversationId);
+    if (!opened) return;
+    const { call, conversation, previous } = opened;
     try {
       await previous;
       const auth = await readVoiceAuth(authFile);
@@ -391,7 +473,7 @@ export async function cloudVoice(
       // an absent lead is ever set; a rejected choice leaves the chat to ask at first work.
       const unused = await wire.offerTarget(
         conversation,
-        target,
+        opened.target(),
         call.abort.signal,
       );
       // A slow local registry must not delay audio setup.
@@ -520,7 +602,7 @@ export async function cloudVoice(
       const answer = await result.text();
       if (answer.length > 64000 || !answer.startsWith("v=0"))
         throw new Error("Invalid voice connection response.");
-      conversation.setOptions(voice, target);
+      conversation.setOptions(voice, opened.target());
       conversation.save();
       history.prune(conversation.id);
       send({
@@ -547,6 +629,139 @@ export async function cloudVoice(
         end();
       }
     }
+  };
+  /** Audio frames are never dropped: wait for the socket to drain, or give up the speech. */
+  const deliver = async (message: object, signal: AbortSignal) => {
+    for (let waited = 0; (relay?.bufferedAmount ?? 0) >= 128_000; waited++) {
+      if (waited >= 100) throw new Error("The Deck connection is too slow.");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      signal.throwIfAborted();
+    }
+    if (relay?.readyState !== WebSocket.OPEN) throw new Error("Disconnected");
+    relay.send(JSON.stringify(message));
+  };
+  const startLocal = async (
+    m: Extract<z.infer<typeof voiceMessage>, { type: "local.start" }>,
+  ) => {
+    const id = m.connectionId;
+    const refuse = (message: string) => {
+      send({
+        type: "local.state",
+        connectionId: id,
+        state: "error",
+        message: message.slice(0, 500),
+      });
+      send({ type: "error", connectionId: id });
+    };
+    // Boolean(): a plain check would narrow `active` for the rest of this function.
+    if (Boolean(active))
+      return refuse("Another voice call is active on this gateway. End it first.");
+    const opened = open(id, "local", undefined, m.target, m.conversationId);
+    if (!opened) return;
+    const { call, conversation, previous } = opened;
+    try {
+      await previous;
+      const providers = await loadLocalVoice();
+      const problem = await localVoiceProblem(
+        providers,
+        call.abort.signal,
+        speechServers,
+      );
+      if (active !== call) return;
+      if (problem || !providers.ok) {
+        refuse(problem ?? "Local voice is unavailable.");
+        return end();
+      }
+      if (!providers.tts.voices.some((v) => v.id === m.voice)) {
+        refuse("That voice is not configured on this gateway.");
+        return end();
+      }
+      const unused = await wire.offerTarget(
+        conversation,
+        opened.target(),
+        call.abort.signal,
+      );
+      if (active !== call) return;
+      conversation.setOptions(undefined, opened.target());
+      conversation.save();
+      history.prune(conversation.id);
+      call.local = new LocalSpeech({
+        stt: providers.stt,
+        tts: providers.tts,
+        voice: m.voice,
+        send: (message) => {
+          if (active === call) send({ ...message, connectionId: id });
+        },
+        deliver: (message, signal) =>
+          deliver({ ...message, connectionId: id }, signal),
+        heard: async (turn, text) => {
+          if (active !== call) return;
+          call.record("user", text);
+          await call.tasks.delegation(turn, text);
+        },
+      });
+      send({
+        type: "conversation.started",
+        connectionId: id,
+        conversationId: conversation.id,
+        resumed: Boolean(m.conversationId),
+      });
+      send({ ...leadState(conversation, unused), connectionId: id });
+      // A slow local registry must not delay readiness.
+      await Promise.race([
+        call.tasks.publishCatalog(),
+        new Promise((resolve) => setTimeout(resolve, 1500).unref()),
+      ]);
+      if (active !== call) return;
+      send({ type: "local.ready", connectionId: id });
+      call.local.start();
+      console.log("Local voice connected.");
+      void call.tasks.attach();
+      void catalog.ensureAll(() => void call.tasks.publishCatalog());
+    } catch {
+      if (active === call) {
+        console.error("Local voice connection failed.");
+        refuse("Local voice could not be started.");
+        end();
+      }
+    }
+  };
+  const engines = async (connectionId: string) => {
+    const login = await readVoiceAuth(authFile).then(
+      () => true,
+      () => false,
+    );
+    const providers = await loadLocalVoice();
+    const problem = await localVoiceProblem(
+      providers,
+      shutdown.signal,
+      speechServers,
+    );
+    send({
+      type: "voice.engines",
+      connectionId,
+      engines: [
+        {
+          id: "gpt-live",
+          name: "GPT Live",
+          available: login,
+          message: login
+            ? "Codex login available. Subscription access is only confirmed when a call starts."
+            : "Sign in with Codex on the gateway computer to use GPT Live.",
+          voices: [
+            { id: "cove", name: "Cove" },
+            { id: "juniper", name: "Juniper" },
+          ],
+        },
+        {
+          id: "local",
+          name: "Local voice",
+          available: !problem,
+          ...(problem ? { message: problem.slice(0, 500) } : {}),
+          voices: providers.ok ? providers.tts.voices : [],
+        },
+      ],
+    });
   };
   const browse = async (
     m: Extract<
@@ -621,6 +836,7 @@ export async function cloudVoice(
       res.resume();
       console.error(`Deck connection rejected (HTTP ${res.statusCode}).`);
       stopping = true;
+      speechServers.stop();
       relay?.terminate();
     });
     relay.on("error", () => {
@@ -638,6 +854,8 @@ export async function cloudVoice(
             m.target,
             m.conversationId,
           );
+        else if (m.type === "local.start") void startLocal(m);
+        else if (m.type === "voice.engines") void engines(m.connectionId);
         else if (m.type === "catalog.get")
           void wire.sendCatalog(m.connectionId);
         else if (m.type === "lead.select" || m.type === "lead.transfer")
@@ -650,6 +868,8 @@ export async function cloudVoice(
           void browse(m);
         else if (active?.id === m.connectionId) {
           if (m.type === "end") end();
+          else if (m.type === "local.input") active.local?.input(m);
+          else if (m.type === "local.interrupt") active.local?.interrupt();
           else if (m.type === "keepalive") active.lastPing = performance.now();
           else if (m.type === "task.target") {
             const { type: _, connectionId: __, ...target } = m;
@@ -680,6 +900,7 @@ export async function cloudVoice(
   const stop = () => {
     stopping = true;
     shutdown.abort();
+    speechServers.stop();
     if (reconnect) clearTimeout(reconnect);
     end();
     // Save partial text now; the process may exit before the provider replies.
