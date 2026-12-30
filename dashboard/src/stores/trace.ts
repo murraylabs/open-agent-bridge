@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { randomUUID } from "@/lib/utils";
 import { dashboardChannelRuntime } from "@/lib/channel-runtime";
+import { appendTraceEvent } from "@/lib/trace-output";
 import type { TraceEvent, WsMessage, TaskState, TraceEventKind } from "@/types";
 
 const MAX_EVENTS = 500;
@@ -42,9 +43,7 @@ export const useTraceStore = defineStore("trace", () => {
   }
 
   function addEvent(event: TraceEvent) {
-    const arr = [event, ...events.value];
-    if (arr.length > MAX_EVENTS) arr.length = MAX_EVENTS;
-    events.value = arr;
+    events.value = appendTraceEvent(events.value, event, MAX_EVENTS);
   }
 
   const filteredEvents = computed(() => {
